@@ -189,6 +189,33 @@ class DebuggerAPI:
         self.state.change()
         return {"ok": True}
 
+    # ------------------------------------------------------------------ #
+    # 剧本实时预览（编辑器 preview_* 命令）
+    # ------------------------------------------------------------------ #
+    def preview_command(self, cmd: str, params: dict):
+        """
+        把 preview_xxx 命令转给 engine.preview。
+        除状态查询外，命令都排到引擎主线程 tick 里执行（这里只负责入队）。
+        支持：preview_enter / preview_push / preview_show / preview_seek / preview_step /
+              preview_reload / preview_exit / preview_set_options / preview_clear_scene /
+              preview_reset_variables / preview_clear_history / preview_set_variables /
+              preview_state
+        """
+        preview = getattr(self.engine, "preview", None)
+        if preview is None:
+            return {"status": "error", "msg": "runtime has no preview api"}
+        params = dict(params or {})
+        if cmd == "preview_state":
+            data = preview.get_cached_state()
+            if not data:
+                data = preview.get_state()
+            return {"status": "ok", "data": data}
+        action = cmd[len("preview_"):] if cmd.startswith("preview_") else cmd
+        # data/dialogue 两种写法都接，方便外部工具拼包
+        if "dialogue" in params and "data" not in params:
+            params["data"] = params.pop("dialogue")
+        return preview.submit(action, **params)
+
     def dispatch_command(self, cmd_obj: dict):
         cmd = cmd_obj.get("cmd", "")
         params = cmd_obj.get("params", {})
@@ -235,6 +262,8 @@ class DebuggerAPI:
                 return self.get_component_detail(go_name, comp_name)
             elif cmd == "reset_all":
                 return self.reset_all()
+            elif cmd.startswith("preview_"):
+                return self.preview_command(cmd, params)
             else:
                 return {"status": "error", "msg": f"unknown cmd:{cmd}"}
 

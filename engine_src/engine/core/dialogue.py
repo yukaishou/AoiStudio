@@ -139,17 +139,28 @@ class Dialogue:
             # 普通 .cfg 文件，直接返回内容
             return script_content
 
-    def load_dialogue(self, file_path):
+    def load_dialogue(self, file_path, data=None):
+        """
+        加载剧本。
+        :param file_path: 剧本相对路径（res/ 之下）
+        :param data: 传入 dict 时直接使用这份内存数据（编辑器实时预览推送），不再读盘
+        """
         self.engine.event.emit("dialogue_load", {"dialogue_file_path": file_path})
         self.this_dialogue_is_finished = False
         self.current_dialogue_index = 0
         # 加载新对话时清空已执行script的记录
         self.executed_script_indices.clear()
-        try:
-            self.dialogue = self.engine.resource_manager.load_json_file(file_path)
-        except Exception as e:
-            log.log(2, f"对话文件加载失败 {file_path}: {e}")
-            self.dialogue = {"dialogs": []}
+        if data is not None:
+            self.dialogue = data
+        else:
+            try:
+                self.dialogue = self.engine.resource_manager.load_json_file(file_path)
+            except Exception as e:
+                log.log(2, f"对话文件加载失败 {file_path}: {e}")
+                self.dialogue = None
+            if not isinstance(self.dialogue, dict):
+                log.log(2, f"对话文件内容无效 {file_path}")
+                self.dialogue = {"dialogs": []}
         self.dialogue_file_path = file_path
         return self.dialogue
 
@@ -172,16 +183,19 @@ class Dialogue:
         path_raw = opt_data["next_dialog"]
         if path_raw.startswith("file:"):
             target_path = path_raw[5:]
-            self.load_dialogue(target_path)
-            self.start_dialogue()
         elif path_raw.startswith("id:"):
             target_id = path_raw[3:]
             if target_id not in self.engine.id_index_map:
                 log.log(2, f"对话ID不存在: {target_id}")
                 return
             target_path = self.engine.id_index_map[target_id]
-            self.load_dialogue(target_path)
-            self.start_dialogue()
+        else:
+            return
+        # 预览时跳回正在预览的剧本，用编辑器推进来的内存数据，避免被磁盘旧内容覆盖
+        preview = getattr(self.engine, "preview", None)
+        preview_data = preview.match_preview_source(target_path) if preview else None
+        self.load_dialogue(target_path, data=preview_data)
+        self.start_dialogue()
 
     def start_dialogue(self, not_choice=False):
         self.engine.event.emit("dialogue_start", {"dialogue_index": self.current_dialogue_index, "not_choice": not_choice})
@@ -207,22 +221,55 @@ class Dialogue:
             return
 
         log.log(0, f"Now Dialogue index : {self.current_dialogue_index}")
-        current_node = dialog_list[self.current_dialogue_index]
+        self.show_node(self.current_dialogue_index)
 
-        node_script = self._norm_empty(current_node.get("script", "None"))
+    def show_node(self, index: int, execute_script: bool = True, play_voice: bool = True,
+                  record_history: bool = True, advance: bool = True) -> bool:
+        """
+        把第 index 个节点直接铺到对话框上（预览/回看单句用）。
+        与 start_dialogue 的区别：脚本、语音、历史、指针推进都可单独开关。
+        :return: True 表示本节点已显示；False 表示被 CFG 等待拦住
+        """
+        dialog_list = self.dialogue.get("dialogs", [])
+        if len(dialog_list) == 0:
+            return False
+        index = max(0, min(int(index), len(dialog_list) - 1))
+        self.current_dialogue_index = index
+        current_node = dialog_list[index]
+
         # 先执行script，如果进入等待则不显示文本，避免重复
-        if node_script != "None" and self.current_dialogue_index not in self.executed_script_indices:
-            if node_script.startswith("file:"):
-                cfg_text = self._load_cfg_script(node_script[5:])
-                self.engine.cfg_decoder.execute(cfg_text)
-            elif node_script.startswith("cmd:"):
-                self.engine.cfg_decoder.execute(node_script[4:])
-            # 标记该节点的script已执行
-            self.executed_script_indices.add(self.current_dialogue_index)
-            # CFG执行后进入等待，直接返回，不显示文本
-            if self.engine.cfg_decoder.is_waiting:
-                return
+        if execute_script and not self._run_node_script(current_node):
+            return False
 
+        if record_history:
+            self._record_history(current_node)
+
+        self.engine.dialog_table.load_text(current_node.get("text", ""))
+        self.engine.dialog_table.set_speaker(current_node.get("speaker", ""))
+        self._apply_voice(current_node, play_voice)
+        has_options = self._apply_options(current_node)
+
+        if advance and not has_options:
+            self.current_dialogue_index = min(index + 1, len(dialog_list))
+        return True
+
+    def _run_node_script(self, current_node) -> bool:
+        """执行节点上的 CFG 脚本；返回 False 代表脚本进入等待，本次不显示文本"""
+        node_script = self._norm_empty(current_node.get("script", "None"))
+        if node_script == "None" or self.current_dialogue_index in self.executed_script_indices:
+            return True
+        if node_script.startswith("file:"):
+            cfg_text = self._load_cfg_script(node_script[5:])
+            self.engine.cfg_decoder.execute(cfg_text)
+        elif node_script.startswith("cmd:"):
+            self.engine.cfg_decoder.execute(node_script[4:])
+        # 标记该节点的script已执行
+        self.executed_script_indices.add(self.current_dialogue_index)
+        # CFG执行后进入等待，直接返回，不显示文本
+        return not self.engine.cfg_decoder.is_waiting
+
+    def _record_history(self, current_node):
+        """把本句写入回溯历史（最多50条）"""
         # 只有在没有等待状态时才显示文本和记录历史
         if len(self.engine.scene.bgm) > 0:
             now_bgm = f"file:{self.engine.scene.bgm[-1].path}"
@@ -243,54 +290,84 @@ class Dialogue:
         self.history_text.append(log_item)
         self.engine.dialog_backlog.add_log(self.history_text[-1])
 
-        self.engine.dialog_table.load_text(current_node.get("text", ""))
-        self.engine.dialog_table.set_speaker(current_node.get("speaker", ""))
-
+    def _apply_voice(self, current_node, play_voice: bool = True):
+        """播放本句语音；play_voice=False 时只清引用不发声"""
         voice_str = self._norm_empty(current_node.get("voice", "None"))
         self._current_voice_sound = None
-        if voice_str != "None":
-            if voice_str.startswith("file:"):
-                voice_path = voice_str[5:]
-                voice = self.engine.resource_manager.load_sound(voice_path)
-                voice.set_volume(min(1.5, 1.0))  # pygame volume范围0‑1
-                voice.play()
-                self._current_voice_sound = voice
+        if not play_voice or voice_str == "None" or not voice_str.startswith("file:"):
+            return
+        voice_path = voice_str[5:]
+        voice = self.engine.resource_manager.load_sound(voice_path)
+        if voice is None:
+            log.log(2, f"语音加载失败: {voice_path}")
+            return
+        voice.set_volume(min(1.5, 1.0))  # pygame volume范围0‑1
+        voice.play()
+        self._current_voice_sound = voice
 
+    def _apply_options(self, current_node) -> bool:
+        """根据本节点 options 重建选项面板，返回该节点是否存在选项"""
         option_list = current_node.get("options", [])
-        if len(option_list) > 0:
-            self.is_choice_active = True
-            self.engine.dialog_choice.clear_options()
-            self._active_options = option_list
-
-            for idx, opt in enumerate(option_list):
-                show_option = True
-                cond_raw = self._norm_empty(opt.get("condition", "None"))
-                if cond_raw != "None":
-                    if cond_raw.startswith("have_flags:"):
-                        flag_str = cond_raw[11:]
-                        flags_req = [x.strip() for x in flag_str.split() if x.strip()]
-                        if not all(f in self.flags for f in flags_req):
-                            show_option = False
-                    elif cond_raw.startswith("affection:"):
-                        expr = cond_raw[11:]
-                        try:
-                            if not parse_and_eval(expr, self.characters_affection):
-                                show_option = False
-                        except Exception as e:
-                            log.log(2, f"选项条件解析失败 {expr} : {e}")
-                            show_option = False
-                    else:
-                        log.log(1, f"未知condition {cond_raw}")
-                        show_option = False
-
-                if not show_option:
-                    continue
-
-                callback = lambda i=idx: self._on_option_selected(i)
-                self.engine.dialog_choice.add_option(opt["text"], callback)
-        else:
+        self.engine.dialog_choice.clear_options()
+        if len(option_list) == 0:
             self.is_choice_active = False
-            self.current_dialogue_index += 1
+            return False
+
+        self.is_choice_active = True
+        self._active_options = option_list
+
+        for idx, opt in enumerate(option_list):
+            show_option = True
+            cond_raw = self._norm_empty(opt.get("condition", "None"))
+            if cond_raw != "None":
+                if cond_raw.startswith("have_flags:"):
+                    flag_str = cond_raw[11:]
+                    flags_req = [x.strip() for x in flag_str.split() if x.strip()]
+                    if not all(f in self.flags for f in flags_req):
+                        show_option = False
+                elif cond_raw.startswith("affection:"):
+                    expr = cond_raw[11:]
+                    try:
+                        if not parse_and_eval(expr, self.characters_affection):
+                            show_option = False
+                    except Exception as e:
+                        log.log(2, f"选项条件解析失败 {expr} : {e}")
+                        show_option = False
+                else:
+                    log.log(1, f"未知condition {cond_raw}")
+                    show_option = False
+
+            if not show_option:
+                continue
+
+            callback = lambda i=idx: self._on_option_selected(i)
+            self.engine.dialog_choice.add_option(opt["text"], callback)
+        return True
+
+    def stop_voice(self):
+        """停掉当前语音（预览刷新、切句、退出预览时用）"""
+        voice = getattr(self, "_current_voice_sound", None)
+        if voice is not None:
+            try:
+                voice.stop()
+            except Exception:
+                pass
+        self._current_voice_sound = None
+
+    def get_node(self, index=None) -> dict:
+        """取指定（默认当前）对话节点数据，越界返回空字典"""
+        dialog_list = self.dialogue.get("dialogs", []) if isinstance(self.dialogue, dict) else []
+        if not dialog_list:
+            return {}
+        if index is None:
+            index = self.current_dialogue_index
+        if 0 <= index < len(dialog_list):
+            return dialog_list[index]
+        return {}
+
+    def get_node_count(self) -> int:
+        dialog_list = self.dialogue.get("dialogs", []) if isinstance(self.dialogue, dict) else []
+        return len(dialog_list)
 
     def on_text_complete(self):
         """文本结束回调"""

@@ -25,10 +25,28 @@ def build_dialog_index(root_dir: str, output_index_path: str = "config/dialog_in
                 print(f"[跳过]读取失败 {rel_path} : {e}")
                 continue
 
-            script_id = data.get("id", "").strip()
-            if not script_id:
-                print(f"[跳过]id为空 {rel_path}")
+            # 防御：顶层非 dict 的 JSON（list/str/None 等）一律跳过
+            # 不能直接 data.get("id")，会 AttributeError 中断整个 build
+            if isinstance(data, list):
+                # 尝试在 list 里找第一个元素有 id 的 dict
+                script_id = ""
+                for item in data:
+                    if isinstance(item, dict):
+                        cid = str(item.get("id") or "").strip()
+                        if cid:
+                            script_id = cid
+                            break
+                if not script_id:
+                    print(f"[跳过]list元素无id {rel_path}")
+                    continue
+            elif not isinstance(data, dict):
+                print(f"[跳过]顶层非字典 {rel_path}")
                 continue
+            else:
+                script_id = str(data.get("id", "") or "").strip()
+                if not script_id:
+                    print(f"[跳过]id为空 {rel_path}")
+                    continue
 
             if script_id in index:
                 print(f"[警告]重复id！id={script_id}，已有:{index[script_id]} 冲突:{rel_path}")

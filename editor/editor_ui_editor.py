@@ -7,15 +7,15 @@ import os
 import sys
 import json
 from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
+    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QSplitter, QTreeWidget, QTreeWidgetItem,
     QPushButton, QLabel, QLineEdit, QComboBox,
     QSpinBox, QDoubleSpinBox, QFrame, QScrollArea,
     QFileDialog, QMessageBox, QGroupBox, QFormLayout,
-    QColorDialog
+    QColorDialog, QApplication
 )
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import Qt, Signal, QRectF
+from PySide6.QtGui import QColor, QPainter, QBrush, QPen
 
 
 class UIElementPropertiesPanel(QWidget):
@@ -226,8 +226,7 @@ class UIPreviewWidget(QWidget):
         self.update()
     
     def paintEvent(self, event):
-        from PyQt5.QtGui import QPainter, QBrush, QPen
-        from PyQt5.QtCore import QRectF
+
         
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
@@ -414,7 +413,7 @@ class UIEditorWindow(QMainWindow):
 
 
 if __name__ == "__main__":
-    from PyQt5.QtWidgets import QApplication
+
     
     app = QApplication(sys.argv)
     win = UIEditorWindow()

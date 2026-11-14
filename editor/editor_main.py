@@ -30,6 +30,7 @@ from editor import editor_python_edit
 from editor import editor_package_importer
 import subprocess
 from editor import editor_animation
+from editor import editor_scene_graph
 
 import zipfile
 
@@ -471,6 +472,11 @@ class FileManagerPage(QWidget):
                             act_edit_dialog = QAction("对话剧本编辑", self)
                             act_edit_dialog.triggered.connect(lambda _, p=sel_path: self.main_win.dialogue_editor_tab(p, self.main_win))
                             menu.addAction(act_edit_dialog)
+
+                            act_scene_graph = QAction("剧本总览图 (以此为根)", self)
+                            act_scene_graph.triggered.connect(
+                                lambda _, p=sel_path: self.main_win.open_scene_graph(root_path=p))
+                            menu.addAction(act_scene_graph)
                     except Exception:
                         pass
                 if sel_path.endswith(".py"):
@@ -482,6 +488,11 @@ class FileManagerPage(QWidget):
                     act_edit_anim = QAction("动画编辑", self)
                     act_edit_anim.triggered.connect(lambda _, p=sel_path: self.main_win.open_animation_editor(p))
                     menu.addAction(act_edit_anim)
+
+            elif os.path.isdir(sel_path):
+                act_pack = QAction("打包为 aoipackage", self)
+                act_pack.triggered.connect(lambda _, p=sel_path: self._pack_folder_as_aoipackage(p))
+                menu.addAction(act_pack)
 
         if self.clip_path:
             act_paste = QAction("粘贴", self)
@@ -646,6 +657,84 @@ class FileManagerPage(QWidget):
             # 打开编辑器
             self.main_win.open_animation_editor(anim_path)
 
+    def _pack_folder_as_aoipackage(self, folder_path):
+        """将选中文件夹内的所有文件打包为 .aoipackage"""
+        import struct
+
+        MAGIC = b"AOIP"
+        VERSION = 1
+
+        # 收集文件夹内所有文件（递归），跳过 .aoipackage 本身避免重复打包
+        all_files = []
+        for dirpath, dirnames, filenames in os.walk(folder_path):
+            for fn in filenames:
+                if fn.endswith(".aoipackage"):
+                    continue
+                full = os.path.join(dirpath, fn)
+                # 使用相对于 folder_path 的路径作为资源名，保留目录结构
+                rel = os.path.relpath(full, folder_path).replace("\\", "/")
+                all_files.append((full, rel))
+
+        if not all_files:
+            QMessageBox.information(self, "提示", "该文件夹内没有可打包的文件")
+            return
+
+        # 询问输出保存路径
+        folder_name = os.path.basename(os.path.normpath(folder_path))
+        default_name = f"{folder_name}_bundle"
+        out_dir = os.path.dirname(folder_path)
+        save_path = QFileDialog.getSaveFileName(
+            self, "保存 aoipackage", os.path.join(out_dir, default_name),
+            "AoiStudio资源包 (*.aoipackage)"
+        )[0]
+        if not save_path:
+            return
+
+        # 单包最大 100MB（与 baoipackager.py 默认一致）
+        MAX_PER_FILE = 100 * 1024 * 1024
+
+        bundle_index = 0
+        current_entries = []
+        current_data = b""
+
+        def flush():
+            nonlocal bundle_index, current_entries, current_data
+            if not current_entries:
+                return
+            out_name = save_path if bundle_index == 0 else (
+                os.path.splitext(save_path)[0] + f"_{bundle_index}" + os.path.splitext(save_path)[1]
+            )
+            with open(out_name, "wb") as f:
+                f.write(MAGIC)
+                f.write(struct.pack("<H", VERSION))
+                f.write(struct.pack("<I", len(current_entries)))
+                for e in current_entries:
+                    nb = e["name"].encode("utf-8")
+                    f.write(struct.pack("<H", len(nb)))
+                    f.write(nb)
+                    f.write(struct.pack("<Q", e["offset"]))
+                    f.write(struct.pack("<Q", e["size"]))
+                f.write(current_data)
+            bundle_index += 1
+            current_entries.clear()
+            current_data = b""
+
+        for full_path, rel_name in all_files:
+            with open(full_path, "rb") as fp:
+                data = fp.read()
+            nb = rel_name.encode("utf-8")
+            entry_size = 2 + len(nb) + 16
+            est = 10 + sum(2 + len(e["name"].encode("utf-8")) + 16 for e in current_entries) + entry_size + len(current_data) + len(data)
+            if est > MAX_PER_FILE and current_entries:
+                flush()
+            offset = len(current_data)
+            current_entries.append({"name": rel_name, "offset": offset, "size": len(data)})
+            current_data += data
+
+        flush()
+        QMessageBox.information(self, "打包完成",
+                                f"已打包 {len(all_files)} 个文件，输出：\n{save_path}")
+
 
 class MainEditorWindow(QMainWindow):
     def __init__(self):
@@ -708,6 +797,11 @@ class MainEditorWindow(QMainWindow):
         anim_editor_act = QAction("动画编辑器", self)
         anim_editor_act.triggered.connect(self.open_animation_editor)
         file_menu.addAction(anim_editor_act)
+
+        # 剧本总览图入口
+        scene_graph_act = QAction("剧本总览图", self)
+        scene_graph_act.triggered.connect(self.open_scene_graph)
+        file_menu.addAction(scene_graph_act)
 
         view_menu = menubar.addMenu("项目")
         open_fm_act = QAction("打开项目", self)
@@ -928,6 +1022,13 @@ class MainEditorWindow(QMainWindow):
         if isinstance(widget, PreviewPage):
             widget.stop_audio()
 
+        # 剧本编辑器关页时停掉内嵌预览运行时，避免引擎继续占用 pygame 全局状态
+        if hasattr(widget, "shutdown"):
+            try:
+                widget.shutdown()
+            except Exception:
+                traceback.print_exc()
+
         self.tab_widget.removeTab(index)
 
     def script_editor_tab(self, file_path):
@@ -1127,6 +1228,37 @@ class MainEditorWindow(QMainWindow):
         res_dir = os.path.join(self.project_path, "res")
         out_index = os.path.join(self.project_path, "config", "dialog_index.json")
         tool_id_builder.build_dialog_index(res_dir, out_index)
+
+        # 剧本总览图 tab 若有，则刷新
+        for i in range(self.tab_widget.count()):
+            w = self.tab_widget.widget(i)
+            if isinstance(w, editor_scene_graph.SceneGraphView):
+                w.reload_graph()
+
+    def open_scene_graph(self, root_path=None):
+        """打开剧本总览图 tab（root_path 可指定某个剧本 json 为根，否则用 dialog.json.startFrom）"""
+        if not self.is_opening_project:
+            QMessageBox.warning(self, "错误", "请先打开项目")
+            return
+        try:
+            # 已经在开就复用它（同一项目下多个总览图 tab 会被复用）
+            for i in range(self.tab_widget.count()):
+                w = self.tab_widget.widget(i)
+                if isinstance(w, editor_scene_graph.SceneGraphView) and w.project_path == self.project_path:
+                    if root_path is not None:
+                        w.root_ref = root_path
+                    w.reload_graph()
+                    self.tab_widget.setCurrentIndex(i)
+                    return
+            view = editor_scene_graph.SceneGraphView(
+                self.project_path, owner=self, root_ref=root_path)
+            tab_name = "剧本总览图" + (
+                f" - {os.path.basename(root_path)}" if root_path else "")
+            self.tab_widget.addTab(view, tab_name)
+            self.tab_widget.setCurrentWidget(view)
+        except Exception as e:
+            traceback.print_exc()
+            QMessageBox.warning(self, "错误", f"打开剧本总览图失败：{str(e)}")
 
     def install_aoi_file(self):
         res = QFileDialog.getOpenFileName(self, "选择扩展包", "", "AoiStudio扩展包 (*.aoi)")

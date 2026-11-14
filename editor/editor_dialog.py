@@ -1,9 +1,17 @@
 import json
 import os
-from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTreeWidget, QTreeWidgetItem,
+import copy
+import traceback
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QTreeWidget, QTreeWidgetItem,
                              QFormLayout, QLineEdit, QTextEdit, QPushButton,
                              QGroupBox, QScrollArea, QFileDialog, QMessageBox)
 from PySide6.QtCore import Qt, QTimer
+
+try:
+    from editor import editor_preview
+except Exception:  # 预览模块不可用时剧本编辑器照常工作，只是没有实时预览
+    traceback.print_exc()
+    editor_preview = None
 
 
 class DialogJsonEditor(QWidget):
@@ -34,6 +42,13 @@ class DialogJsonEditor(QWidget):
 
         self._edit_widgets = []  # 保存所有编辑控件，用于blockSignals
 
+        # ========== 实时预览 ==========
+        self._preview_panel = None
+        self._preview_live_timer = QTimer(self)
+        self._preview_live_timer.setSingleShot(True)
+        self._preview_live_timer.setInterval(350)
+        self._preview_live_timer.timeout.connect(self._push_preview_live)
+
         self.init_ui()
 
         # ========== 自动保存定时器：30秒自动写源文件（仅已打开文件生效） ==========
@@ -48,6 +63,7 @@ class DialogJsonEditor(QWidget):
             self.set_data(raw)
             self.is_edit_project = True
             self.editing_file_path = file_path
+            self._sync_preview_source()
 
     def init_ui(self):
         main_layout = QHBoxLayout(self)
@@ -138,8 +154,27 @@ class DialogJsonEditor(QWidget):
         right_layout.addRow(group_opt)
 
         scroll.setWidget(right_container)
-        main_layout.addWidget(left_widget, stretch=1)
-        main_layout.addWidget(scroll, stretch=2)
+
+        # ========== 编辑区（树 + 表单） + 右侧实时预览 ==========
+        edit_area = QSplitter(Qt.Horizontal)
+        edit_area.addWidget(left_widget)
+        edit_area.addWidget(scroll)
+        edit_area.setStretchFactor(0, 1)
+        edit_area.setStretchFactor(1, 2)
+        edit_area.setChildrenCollapsible(False)
+
+        self._preview_panel = self._create_preview_panel()
+        if self._preview_panel is None:
+            main_layout.addWidget(edit_area)
+        else:
+            root_splitter = QSplitter(Qt.Horizontal)
+            root_splitter.addWidget(edit_area)
+            root_splitter.addWidget(self._preview_panel)
+            root_splitter.setStretchFactor(0, 3)
+            root_splitter.setStretchFactor(1, 2)
+            root_splitter.setSizes([880, 560])
+            root_splitter.setChildrenCollapsible(False)
+            main_layout.addWidget(root_splitter)
 
         # 收集所有编辑控件，用于blockSignals
         self._edit_widgets = [
@@ -165,6 +200,7 @@ class DialogJsonEditor(QWidget):
     def _on_user_form_modify(self):
         """用户手动键盘输入才标记表单修改"""
         self._form_modified = True
+        self._schedule_preview_live_push()
 
     def on_tree_current_changed(self, current_item, prev_item):
         """处理树节点切换，优化同dialog：dialog -> 子option跳过确认弹窗"""
@@ -212,11 +248,13 @@ class DialogJsonEditor(QWidget):
 
         if item is None:
             self._update_button_state()
+            self._sync_preview_selection()
             return
         self.selected_tree_item = item
         ud = item.data(0, Qt.UserRole)
         if ud is None:
             self._update_button_state()
+            self._sync_preview_selection()
             return
         kind = ud[0]
         if kind == "dialog":
@@ -243,6 +281,7 @@ class DialogJsonEditor(QWidget):
 
         self._form_modified = False
         self._update_button_state()
+        self._sync_preview_selection()
 
     def clear_all_form(self):
         self._block_all_edit_signals(True)
@@ -274,6 +313,7 @@ class DialogJsonEditor(QWidget):
         dlg["script"] = self.edit_dialog_script.toPlainText()
         self.is_dirty = True
         self._form_modified = False
+        self._push_preview("seek")
         self.refresh_tree()
 
     def apply_option_change(self):
@@ -286,6 +326,7 @@ class DialogJsonEditor(QWidget):
         opt["script"] = self.edit_opt_script.toPlainText()
         self.is_dirty = True
         self._form_modified = False
+        self._push_preview("seek")
         self.refresh_tree()
 
     def apply_id_change(self):
@@ -302,6 +343,7 @@ class DialogJsonEditor(QWidget):
             "options": []
         })
         self.is_dirty = True
+        self._push_preview("live")
         self.refresh_tree()
 
     def add_option_item(self):
@@ -316,6 +358,7 @@ class DialogJsonEditor(QWidget):
             "script": ""
         })
         self.is_dirty = True
+        self._push_preview("seek")
         self.refresh_tree()
 
     def delete_selected_item(self):
@@ -327,6 +370,7 @@ class DialogJsonEditor(QWidget):
         else:
             return
         self.is_dirty = True
+        self._push_preview("live")
         self.clear_all_form()
         self.refresh_tree()
 
@@ -338,6 +382,7 @@ class DialogJsonEditor(QWidget):
         lst[idx-1], lst[idx] = lst[idx], lst[idx-1]
         self.selected_dialog_index -= 1
         self.is_dirty = True
+        self._push_preview("live")
         self.refresh_tree()
 
     def move_selected_down(self):
@@ -348,6 +393,7 @@ class DialogJsonEditor(QWidget):
         lst[idx+1], lst[idx] = lst[idx], lst[idx+1]
         self.selected_dialog_index += 1
         self.is_dirty = True
+        self._push_preview("live")
         self.refresh_tree()
 
     def refresh_tree(self):
@@ -406,11 +452,128 @@ class DialogJsonEditor(QWidget):
                 json.dump(self.current_data, f, ensure_ascii=False, indent=4)
             self.is_dirty = False
             self._form_modified = False
+            self._sync_preview_source()
             QMessageBox.information(self, "保存成功", f"已保存：{target}")
             if self.main_win and hasattr(self.main_win, "build_id_file"):
                 self.main_win.build_id_file()
         except Exception as e:
             QMessageBox.critical(self, "保存失败", str(e))
+
+    # ================= 实时预览 =================
+    # 运行时侧接口见 engine_src/engine/core/preview_runtime.py
+    # 预览面板侧接口见 editor/editor_preview.py
+    def _create_preview_panel(self):
+        """只在打开了项目且预览模块可用时建面板，否则剧本编辑器保持原样"""
+        if editor_preview is None:
+            return None
+        project_path = getattr(self.main_win, "project_path", "") or ""
+        if not os.path.isdir(project_path):
+            return None
+        try:
+            panel = editor_preview.RuntimePreviewPanel(project_path, self)
+        except Exception:
+            traceback.print_exc()
+            return None
+        # 面板自己不知道编辑内容，启动预览时反过来问编辑器要数据
+        panel.set_data_provider(self.build_preview_payload)
+        return panel
+
+    def build_preview_payload(self) -> tuple:
+        """
+        给预览用的一份剧本：以已 apply 的 current_data 为底，
+        把表单里“尚未应用”的改动合并到副本上（不写回 current_data），
+        这样打字过程中预览就能跟着变。
+        :return: (剧本 dict, 当前选中句序号)
+        """
+        data = copy.deepcopy(self.current_data)
+        index = self.selected_dialog_index if isinstance(self.selected_dialog_index, int) else 0
+        if not self._form_modified:
+            return data, index
+        dialogs = data.get("dialogs") or []
+        if not isinstance(self.selected_dialog_index, int) \
+                or not (0 <= self.selected_dialog_index < len(dialogs)):
+            return data, index
+        dlg = dialogs[self.selected_dialog_index]
+        if isinstance(self.selected_option_index, int):
+            options = dlg.get("options") or []
+            if 0 <= self.selected_option_index < len(options):
+                opt = options[self.selected_option_index]
+                opt["text"] = self.edit_opt_text.text()
+                opt["next_dialog"] = self.edit_opt_next.text()
+                opt["condition"] = self.edit_opt_cond.text() or None
+                opt["script"] = self.edit_opt_script.toPlainText()
+        else:
+            dlg["speaker"] = self.edit_speaker.text()
+            dlg["text"] = self.edit_text.toPlainText()
+            dlg["voice"] = self.edit_voice.text()
+            dlg["script"] = self.edit_dialog_script.toPlainText()
+        return data, index
+
+    def _preview_active(self):
+        return editor_preview is not None and self._preview_panel is not None \
+            and self._preview_panel.is_running()
+
+    def _sync_preview_source(self):
+        """把当前剧本文件的 res 相对路径告知预览（选项跳回本剧本时要用）"""
+        if editor_preview is None or self._preview_panel is None:
+            return
+        project_path = getattr(self.main_win, "project_path", "") or ""
+        self._preview_panel.set_script_context(
+            editor_preview.to_res_relative(project_path, self.editing_file_path or ""))
+
+    def _push_preview(self, mode: str = "live", index=None):
+        """把当前剧本推给运行时；index=None 表示保持正在显示的那一句"""
+        if not self._preview_active():
+            return
+        try:
+            self._preview_panel.push(self.build_preview_payload()[0], index, mode)
+        except Exception:
+            traceback.print_exc()
+
+    def _schedule_preview_live_push(self):
+        """打字时节流推送，避免每敲一个字符就刷一次运行时"""
+        if not self._preview_active():
+            return
+        if self._preview_panel.live_enabled():
+            self._preview_live_timer.start()
+
+    def _push_preview_live(self):
+        self._push_preview("live")
+
+    def _sync_preview_selection(self):
+        """树里选中另一句时，预览跟着跳过去（开关在面板上）"""
+        if not self._preview_active():
+            return
+        if not isinstance(self.selected_dialog_index, int):
+            return  # 没选中条目（刚应用/删除完）时保持画面，不乱跳句
+        if not self._preview_panel.follow_enabled():
+            return
+        self._push_preview("seek", self.selected_dialog_index)
+
+    def _on_script_replaced(self):
+        """换了一份剧本（新建/打开）：同步路径，预览还在跑就从头重开"""
+        self._sync_preview_source()
+        if self._preview_active():
+            self._preview_panel.restart_preview()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self._preview_panel is not None:
+            self._preview_panel.set_host_visible(True)
+
+    def hideEvent(self, e):
+        if self._preview_panel is not None:
+            self._preview_panel.set_host_visible(False)
+        super().hideEvent(e)
+
+    def shutdown(self):
+        """关闭标签页时由主窗口调用，停掉内嵌运行时，避免引擎背地继续跑"""
+        self._preview_live_timer.stop()
+        if self._preview_panel is not None:
+            try:
+                self._preview_panel.stop_preview()
+            except Exception:
+                traceback.print_exc()
 
     def can_switch_out(self) -> bool:
         """外部标签切换/关闭调用，返回True允许切走"""
@@ -450,6 +613,7 @@ class DialogJsonEditor(QWidget):
         self.editing_file_path = None
         self.clear_all_form()
         self.refresh_tree()
+        self._on_script_replaced()
 
     def load_json_file(self):
         if not self.can_switch_out():
@@ -463,6 +627,7 @@ class DialogJsonEditor(QWidget):
             self.set_data(raw)
             self.is_edit_project = True
             self.editing_file_path = path
+            self._on_script_replaced()
         except Exception as e:
             QMessageBox.critical(self, "读取失败", str(e))
 

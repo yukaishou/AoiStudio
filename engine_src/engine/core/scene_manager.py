@@ -67,3 +67,15 @@ class Scene:
             character.change_center(center)
         for background in self.backgrounds:
             background.change_center(center)
+
+    def clear(self):
+        """立刻清空场景（背景/立绘/BGM），不做淡出。剧本实时预览重置画面时用"""
+        self.engine.event.emit("scene_clear", {})
+        for bgm in self.bgm:
+            try:
+                bgm.stop()
+            except Exception as e:
+                log.log(3, f"[SCENE] 停止BGM失败 {e}")
+        self.bgm.clear()
+        self.characters.clear()
+        self.backgrounds.clear()

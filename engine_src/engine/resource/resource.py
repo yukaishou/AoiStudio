@@ -427,6 +427,17 @@ class AssetManager:
         self._json_cache.clear()
         self.cache_stats = {'hits': 0, 'misses': 0}
 
+    def invalidate(self, path: str):
+        """丢掉单个文件的文本/json缓存，下次读取会重新取磁盘内容（编辑器保存后刷新预览用）"""
+        norm_path = self._normalize_asset_path(path)
+        dropped = 0
+        for key in (norm_path, "res/" + norm_path):
+            for cache in (self._text_cache, self._json_cache, self._file_cache):
+                if cache.pop(key, None) is not None:
+                    dropped += 1
+        log.log(3, f"[RES] invalidate {norm_path}, dropped={dropped}")
+        return dropped
+
     def load_file_buffer(self, path: str):
         """
         读取原始二进制文件流（优先源目录，再pak包）

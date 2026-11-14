@@ -23,19 +23,26 @@ from engine_src.engine.debug import debugger_tcp_serevr
 from engine_src.engine.core.event import event_bus
 from engine_src.engine.g_o import g_o_manager
 from engine_src.engine.core import input
+from engine_src.engine.core import preview_runtime
 from engine_src.engine.core.screen_transition import ScreenTransition
 from engine_src.engine.utils import image_tool
 
 
 class Engine:
-    def __init__(self, game_title, game_size):
+    def __init__(self, game_title, game_size, headless: bool = False):
         """
         初始化游戏窗口
         :param game_title: 窗口标题
         :param game_size: 逻辑窗口大小 (width, height)
+        :param headless: 是否以无窗口（隐藏 video mode）方式运行，供 Qt 嵌入使用
         """
-        pygame.display.set_caption(game_title)
-        pygame.display.set_icon(pygame.image.load("icons/AppIcon.png"))
+        self.headless = headless
+        self._virtual_mouse_pos = (0, 0)
+        self._cleaned_up = False                                # ★ cleanup 幂等标志
+
+        if not headless:
+            pygame.display.set_caption(game_title)
+            pygame.display.set_icon(pygame.image.load("icons/AppIcon.png"))
 
         # 使用with上下文防止文件句柄泄露
         with open("config/dialog_index.json", "r", encoding="utf-8") as f:
@@ -44,23 +51,33 @@ class Engine:
             self.main_menu_config = json.load(f)
 
         self.center = [game_size[0] // 2, game_size[1] // 2]
-        self.screen_size = pygame.display.list_modes()[0]
+        self.screen_size = self._detect_screen_size()           # ★ 替换 list_modes()[0]
         self.fullscreen_center = [self.screen_size[0] // 2, self.screen_size[1] // 2]
         self.game_name = game_title
         self.game_size = game_size
-        self.screen = pygame.display.set_mode(game_size, pygame.HWSURFACE | pygame.DOUBLEBUF | pygame.SCALED)
+
+        if headless:
+            # ★ HIDDEN 建立 video mode，但窗口不可见；.convert()/.convert_alpha() 正常工作
+            self.screen = pygame.display.set_mode(game_size, pygame.HIDDEN)
+        else:
+            self.screen = pygame.display.set_mode(
+                game_size, pygame.HWSURFACE | pygame.DOUBLEBUF | pygame.SCALED
+            )
+
+        if headless:
+            # 让所有内部直接调用 pygame.mouse.get_pos() 的模块拿到 Qt 注入的坐标
+            pygame.mouse.get_pos = lambda: self._virtual_mouse_pos
 
         # 游戏状态
         self.running = True
         self.in_dialog_game = False
         self.fps = 60
         self.clock = pygame.time.Clock()
-        self.clock.tick(self.fps)
         self.is_full_screen = False
         self.is_looking_backtext = False
-        self.save_game_ui_selected_slot = -1  # -1表示未选中
-        self.save_game_ui_active = False  # 存档界面是否打开
-        
+        self.save_game_ui_selected_slot = -1
+        self.save_game_ui_active = False
+
         # 黑屏转场相关
         self.transition_active = False
         self.transition_start_time = 0
@@ -73,7 +90,7 @@ class Engine:
         self.smooth_tween = smooth_tween
 
         # 初始化模块
-        self.dpi = dpi_tool.DPITool(self.game_size, pygame.display.list_modes()[0])
+        self.dpi = dpi_tool.DPITool(self.game_size, self.screen_size)  # ★ 用已检测值
         self.save_game_system = save_game.SaveGame(self)
         self.resource_manager = resource.AssetManager(self)
         self.scene = scene_manager.Scene(self)
@@ -83,13 +100,15 @@ class Engine:
         self.event = event_bus.EventBus()
         self.g_o_manager = g_o_manager.GOManager(self)
         self.input = input.InputManager(self.event)
-        
+
         # 屏幕转场管理器
         self.screen_transition = ScreenTransition(self)
 
         # 初始化 UI
         self._create_global_ui_root_game_object()
         self.ugc_ui_manager = ui_manager.UIManager(self.game_size, self)
+        # 剧本实时预览控制器（编辑器 / --preview 启动 / 调试器 TCP 命令都走这里）
+        self.preview = preview_runtime.PreviewRuntime(self)
         self.dialog_table = dialog_table.GalDialogBox(
             self.screen, 40, game_size[1] - 180, game_size[0] - 80, 160, self.dialog
         )
@@ -98,17 +117,18 @@ class Engine:
         self.dialog_backlog = dialog_backtext.BacklogViewer()
         self.dialog_backlog.set_backlog_panel_center(self.center[0], self.center[1])
 
-        # 修复重复传参 self,self
-        ui_loader_ = ui_loader.UILoader(self.global_ui_root.get_component("GlobalUIRoot"),self)
+        ui_loader_ = ui_loader.UILoader(self.global_ui_root.get_component("GlobalUIRoot"), self)
         self.main_menu_ui = ui_loader_.load_from_file(self.main_menu_config["main_menu_ui_path"][5:])
         self.save_game_ui = ui_loader_.load_from_file(self.main_menu_config["save_game_ui_path"][5:])
         self._save_game_ui_loader = ui_loader_
         self.settings = ui_loader_.load_from_file(self.main_menu_config["settings_ui_path"][5:])
 
+        # ★ 加载失败也要给属性赋 None，避免 tick 里 AttributeError 刷屏
         try:
             self.main_menu_bgm = self.resource_manager.load_sound(self.main_menu_config["bgm"][5:])
         except Exception as e:
             log.log(2, f"[ENGINE] 加载背景音乐失败: {e}")
+            self.main_menu_bgm = None
 
         try:
             self.main_menu_background = image.Image(
@@ -117,20 +137,38 @@ class Engine:
             )
         except Exception as e:
             log.log(2, f"[ENGINE] 加载背景图片失败: {e}")
+            self.main_menu_background = None
 
         self.ugc_ui_manager.set_root(self.main_menu_ui)
-        # 原代码这里if self.in_dialog_game永远False，删除，外部调用start_dialog_game
 
         # 插件系统初始化
         self.plugin_manager = plugin_manager.PluginManager(self)
-        
+
         # 自动初始化 CGViewer
         self._init_cg_viewer()
+
+    # ------------------------------------------------------------------ #
+    # 工具方法
+    # ------------------------------------------------------------------ #
+    def _detect_screen_size(self):
+        try:
+            modes = pygame.display.list_modes()
+            if modes:
+                return modes[0]
+        except Exception:
+            pass
+        return (1920, 1080)  # headless fallback
+
+    def set_virtual_mouse_pos(self, x, y):
+        self._virtual_mouse_pos = (x, y)
+
+    def stop(self):
+        self.running = False
 
     def _init_cg_viewer(self):
         """初始化全屏 CG 查看器"""
         from engine_src.engine.ugc_ui.cg_viewer import CGViewer
-        
+
         cg_viewer = CGViewer(
             x=self.game_size[0] // 2,
             y=self.game_size[1] // 2,
@@ -141,9 +179,22 @@ class Engine:
         )
         self.ugc_ui_manager.add_cg_viewer(cg_viewer)
 
+    # ------------------------------------------------------------------ #
+    # 主循环（独立运行） / 单帧（Qt 嵌入）
+    # ------------------------------------------------------------------ #
     def run(self):
+        """独立运行模式；Qt 端不要调这个，用 setup() + tick()"""
+        self.setup()
+        while self.tick():
+            pass
+        self._cleanup()
+
+    def setup(self):
+        """一次性初始化。Qt 端在启动定时器前调用一次"""
         self.fps_font = pygame.font.Font("fonts/default.ttf", 24)
-        if not self.in_dialog_game:
+
+        # ★ BGM 判空
+        if not self.in_dialog_game and self.main_menu_bgm is not None:
             try:
                 self.main_menu_bgm.play(loops=-1)
             except Exception as e:
@@ -157,27 +208,38 @@ class Engine:
                         self.plugin_manager.load_plugin(os.path.join(root, file))
         self.plugin_manager.start()
 
-        # 设置daemon=True，主程序退出线程自动销毁
+        # 调试服务线程
         threading.Thread(target=self.debug_server.start, daemon=True).start()
 
-        # 游戏主循环
-        while self.running:
-            self.input.frame_begin()  # 输入处理
+    def tick(self) -> bool:
+        """
+        执行一帧；返回 True 表示继续，False 表示应退出。
+        ★ 不再包含 while 循环，不再调用 _cleanup。
+        """
+        if not self.running or self._cleaned_up:
+            return False
+
+        # ---------- 预览请求：编辑器/调试线程排队的操作统一在主线程执行 ----------
+        self.preview.pump()
+
+        # ---------- 事件处理 + 输入注入 ----------
+        try:
+            self.input.frame_begin()
             for event in pygame.event.get():
-                self.input.process_pygame_event(event)  # 处理事件ad
+                self.input.process_pygame_event(event)
                 if event.type == pygame.QUIT:
                     self.running = False
+                    continue
 
                 if event.type == pygame.MOUSEBUTTONDOWN:
+                    pos = event.pos
                     self.event.emit("mouse_click", {
-                        "pos": pygame.mouse.get_pos(),
-                        "pos_for_scene": self.get_mouse_pos_for_scene(),
-                        "button": event.button
+                        "pos": pos,
+                        "pos_for_scene": self._to_scene_pos(pos),
+                        "button": event.button,
                     })
-                    # 打开回溯日志或存档界面时不再处理对话框点击
                     if self.in_dialog_game and not self.is_looking_backtext and not self.save_game_ui_active:
                         self.dialog_choice.handle_click()
-                        pos = pygame.mouse.get_pos()
                         if self.dialog_table.rect.collidepoint(pos):
                             has_next = self.dialog_table.handle_click()
                             if has_next:
@@ -187,35 +249,41 @@ class Engine:
                                 self.dialog.on_text_complete()
 
                 if event.type == pygame.KEYDOWN:
-                    # F11全屏切换
                     if event.key == pygame.K_F11:
-                        self.fullscreen()
-                    # S打开存档界面(保存) L打开存档界面(读取) B打开回溯
-                    if event.key == pygame.K_s:
-                        if self.in_dialog_game:
-                            self.global_ui_root.get_component("GlobalUIRoot").on_open_save_in_game()
-                    if event.key == pygame.K_l:
-                        if self.in_dialog_game:
-                            self.global_ui_root.get_component("GlobalUIRoot").on_open_load_in_game()
-                    if event.key == pygame.K_b:
-                        if self.in_dialog_game:
-                            self.is_looking_backtext = not self.is_looking_backtext
-                            self.dialog_backlog.active = self.is_looking_backtext
+                        self.request_fullscreen()
+                    if event.key == pygame.K_s and self.in_dialog_game and not self.preview.active:
+                        self.global_ui_root.get_component("GlobalUIRoot").on_open_save_in_game()
+                    if event.key == pygame.K_l and self.in_dialog_game and not self.preview.active:
+                        self.global_ui_root.get_component("GlobalUIRoot").on_open_load_in_game()
+                    if event.key == pygame.K_b and self.in_dialog_game:
+                        self.is_looking_backtext = not self.is_looking_backtext
+                        self.dialog_backlog.active = self.is_looking_backtext
 
-                # 事件分发：回溯打开优先接收事件
                 if self.is_looking_backtext:
                     self.dialog_backlog.handle_event(event)
                 else:
                     self.ugc_ui_manager.handle_event(event)
+        except pygame.error as e:
+            log.log(2, f"[ENGINE] tick 事件处理 pygame 异常: {e}")
+            self.running = False
+            return False
 
-            pygame.display.update()
-            delta_time = self.clock.tick(self.fps) / 1000.0
+        if not self.headless:
+            try:
+                pygame.display.update()
+            except pygame.error:
+                pass
+
+        # ---------- 逻辑 + 渲染 ----------
+        try:
+            # ★ 无窗口（Qt 嵌入）时用 tick(0) 只算 delta；独立运行时按 fps 控帧
+            delta_time = self.clock.tick(0 if self.headless else self.fps) / 1000.0
             self.screen.fill((0, 0, 0))
 
             self.scene.update()
             self.g_o_manager.update(delta_time)
 
-            if not self.in_dialog_game:
+            if not self.in_dialog_game and self.main_menu_background is not None:
                 try:
                     self.main_menu_background.draw(self.screen)
                 except Exception as e:
@@ -230,54 +298,90 @@ class Engine:
                 self.dialog_choice.update()
             self.ugc_ui_manager.update(delta_time)
 
-            # ---- 渲染层 2: UI层 ----
             if self.in_dialog_game:
-                self.dialog_table.render()                 # 对话文本框
-                self.dialog_choice.render()                # 对话选项
-                self.ugc_ui_manager.draw(self.screen)      # UGCUI（存档界面等覆盖对话框）
-                self.dialog_backlog.draw(self.screen)      # 回溯日志
+                self.dialog_table.render()
+                self.dialog_choice.render()
+                self.ugc_ui_manager.draw(self.screen)
+                self.dialog_backlog.draw(self.screen)
             else:
-                self.ugc_ui_manager.draw(self.screen)      # 主菜单UI
+                self.ugc_ui_manager.draw(self.screen)
 
-            # 转场效果始终在最顶层
             self.screen_transition.draw(self.screen)
-
             self.plugin_manager.update()
-            
-            # 更新屏幕转场
             self.screen_transition.update(delta_time)
-            
             self.event.update()
 
-            # FPS文字黄色
             self.screen.blit(
                 self.fps_font.render(f"FPS: {int(self.clock.get_fps())}", True, (200, 200, 0)),
                 (10, 10)
             )
-        # 循环退出后做资源释放
-        self._cleanup()
+        except pygame.error as e:
+            log.log(2, f"[ENGINE] tick 渲染 pygame 异常: {e}")
+            self.running = False
+            return False
+
+        # ★★★ 关键：不再调用 self._cleanup()，只返回状态
+        return self.running
+
+    # ------------------------------------------------------------------ #
+    # 辅助 / 生命周期
+    # ------------------------------------------------------------------ #
+    def _to_scene_pos(self, pos):
+        cx, cy = self.get_center()
+        return [pos[0] - cx, pos[1] - cy]
+
+    def request_fullscreen(self):
+        """默认实现（独立运行时用），Qt 端会覆盖它"""
+        if not self.headless:
+            pygame.display.toggle_fullscreen()
+            self.is_full_screen = not self.is_full_screen
+            self.event.emit("fullscreen", {"is_full_screen": self.is_full_screen})
 
     def _create_global_ui_root_game_object(self):
-        self.global_ui_root = self.g_o_manager.create_game_object("GlobalUIRoot",{"position":[0,0],"rotate":0,"scale":[1,1]})
-        self.g_o_manager.create_component(self.global_ui_root,"GlobalUIRoot",{})
-    def _cleanup(self):
-        """退出时资源清理"""
-        log.log(1, "[ENGINE] 执行引擎退出清理")
-        self.plugin_manager.end()
-        self.debug_server.stop()
-        pygame.mixer.music.stop()
-        pygame.quit()
+        self.global_ui_root = self.g_o_manager.create_game_object(
+            "GlobalUIRoot", {"position": [0, 0], "rotate": 0, "scale": [1, 1]}
+        )
+        self.g_o_manager.create_component(self.global_ui_root, "GlobalUIRoot", {})
 
+    def _cleanup(self):
+        if getattr(self, "_cleaned_up", False):
+            return
+        self._cleaned_up = True
+
+        log.log(1, "[ENGINE] 执行引擎退出清理")
+        try:
+            self.plugin_manager.end()
+        except Exception as e:
+            log.log(2, f"[ENGINE] plugin_manager.end 异常: {e}")
+        try:
+            self.debug_server.stop()
+        except Exception:
+            pass
+        if pygame.mixer.get_init():
+            try:
+                pygame.mixer.music.stop()
+            except Exception:
+                pass
+        try:
+            pygame.quit()
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------ #
+    # 游戏流程
+    # ------------------------------------------------------------------ #
     def start_dialog_game(self, is_go_from_save_game=False, save_path=""):
         """开始对话游戏，先播放黑屏转场"""
-        
-        # 定义转场完成后的回调
+
         def on_transition_half_complete():
-            """转场完成后真正进入游戏"""
-            self.event.emit("dialog_start_game", {"is_go_from_save_game": is_go_from_save_game, "save_path": save_path})
+            self.event.emit("dialog_start_game", {
+                "is_go_from_save_game": is_go_from_save_game,
+                "save_path": save_path,
+            })
             if not is_go_from_save_game:
                 try:
-                    self.main_menu_bgm.stop()
+                    if self.main_menu_bgm is not None:
+                        self.main_menu_bgm.stop()
                 except Exception as e:
                     log.log(2, f"[ENGINE]停止主菜单BGM失败 {e}")
                 self.in_dialog_game = True
@@ -298,21 +402,23 @@ class Engine:
                 self.dialog.start_dialogue()
             else:
                 self.save_game_system.load_game(save_path)
-        
-        # 启动黑屏转场，设置回调
-        self.screen_transition.start_transition("black_fade", 1, half_callback=on_transition_half_complete)
+
+        self.screen_transition.start_transition(
+            "black_fade", 1, half_callback=on_transition_half_complete
+        )
 
     def fullscreen(self):
-        # 修复：切换后同步状态变量
-        pygame.display.toggle_fullscreen()
-        self.is_full_screen = not self.is_full_screen
-        self.event.emit("fullscreen", {"is_full_screen": self.is_full_screen})
+        """保留原 API，委托给 request_fullscreen"""
+        self.request_fullscreen()
 
     def quit(self):
         self.running = False
 
+    # ------------------------------------------------------------------ #
+    # 查询 / 设置
+    # ------------------------------------------------------------------ #
     def get_center(self):
-            return self.center
+        return self.center
 
     def get_screen_size(self):
         if self.is_full_screen:
@@ -332,8 +438,10 @@ class Engine:
     def set_mouse_visible(self, visible):
         pygame.mouse.set_visible(visible)
 
+    # ------------------------------------------------------------------ #
+    # 测试入口
+    # ------------------------------------------------------------------ #
     def test_g_o(self):
-
         if self.g_o_manager is None:
             return
         obj = self.g_o_manager.create_game_object(
@@ -350,12 +458,11 @@ class Engine:
 
     def delete_test_go(self, data=None):
         self.g_o_manager.remove_game_object("test_go")
-    
+
     def test_cg_viewer(self):
         """测试CG查看器功能"""
-        from engine_src.engine.ugc_ui.cg_viewer import CGViewer, CGTransition
-        
-        # 创建CG查看器
+        from engine_src.engine.ugc_ui.cg_viewer import CGViewer
+
         cg_viewer = CGViewer(
             x=self.game_size[0] // 2,
             y=self.game_size[1] // 2,
@@ -364,8 +471,7 @@ class Engine:
             anchor="center",
             engine=self
         )
-        
-        # 设置CG列表
+
         cg_viewer.set_cg_list([
             {
                 'image_path': 'backgrounds/bg1.png',
@@ -378,17 +484,13 @@ class Engine:
                 'description': '这是第二个CG场景的描述'
             }
         ])
-        
-        # 显示第一张CG
+
         cg_viewer.show_cg(cg_index=0)
-        
-        # 添加到UI管理器
         self.ugc_ui_manager.add_cg_viewer(cg_viewer)
-        
-        # 创建简单的UI根节点来包含CG查看器
+
         from engine_src.engine.ugc_ui.ui_element import UIElement
         root = UIElement(0, 0, self.game_size[0], self.game_size[1], engine=self)
         root.add_child(cg_viewer)
         self.ugc_ui_manager.set_root(root)
-        
+
         log.log(0, "[ENGINE] CG查看器测试已启动")
