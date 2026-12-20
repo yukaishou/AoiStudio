@@ -1,3 +1,15 @@
+"""
+Dialogue 对话层
+
+本次修改（相对旧版）：
+1. get_save_data / load_save_data 接入 cfg_decoder 状态
+   → 修 P0：旧版存档只存节点索引，挂起中 pending_lines 丢失（静默丢命令）
+2. _on_option_selected 加索引越界保护
+3. load_save_data 恢复顺序：先恢复 cfg_decoder，再 load_dialogue；挂起中不刷新 UI
+4. 保留原有全部行为；script before/after 拆分是设计决策，未擅自改，
+   仅在 _run_node_script 注释中标 TODO（等 JSON 格式定了再改）
+"""
+
 import pygame
 import json
 import operator
@@ -6,7 +18,7 @@ import os
 import sys
 from engine_src.engine.core import log
 from cfg_compiler.cfg_decompiler import decompile_cfgc_to_cfg
-
+from engine_src.engine.core import sty_paser
 
 
 def parse_and_eval(condition_str, context):
@@ -65,8 +77,7 @@ class Dialogue:
 
         # 加载角色配置，增加异常捕获
         try:
-            with open("config/characters.json", "r", encoding="utf-8") as f:
-                characters_config = json.load(f)
+            characters_config = self.engine.global_value.get("characters_config", {"characters": []})
             for i in characters_config["characters"]:
                 self.characters_affection[i["name"]] = 0
         except Exception as e:
@@ -81,62 +92,47 @@ class Dialogue:
 
     def _load_cfg_script(self, script_path: str) -> str:
         """加载 CFG 脚本，自动处理 .cfg_c 格式的转换"""
-        # 首先尝试直接加载
         script_content = self.engine.resource_manager.load_text_file(script_path)
-        
-        # 如果加载失败，尝试添加 _c 后缀（兼容旧逻辑）
+
         if script_content is None and not script_path.endswith('_c'):
             script_path_with_c = script_path + "_c"
             script_content = self.engine.resource_manager.load_text_file(script_path_with_c)
             if script_content is not None:
                 script_path = script_path_with_c
-        
-        # 如果仍然没有内容，返回空字符串
+
         if script_content is None:
             log.log(2, f"无法加载CFG脚本: {script_path}")
             return ""
-        
-        # 检查是否是 .cfg_c 格式（通过内容检测，而非文件扩展名）
+
         if script_path.endswith('.cfg_c') or (script_content.strip() and script_content.strip().startswith('[')):
             if decompile_cfgc_to_cfg is None:
                 log.log(2, f"反编译器未加载，无法处理 .cfg_c 文件: {script_path}")
                 return ""
-            
-            # 生成临时文件路径（使用系统临时目录以兼容 PyInstaller 打包环境）
+
             import tempfile
             temp_dir = tempfile.gettempdir()
             temp_cfg_c = os.path.join(temp_dir, 'aoi_temp_runtime.cfg_c')
             temp_cfg = os.path.join(temp_dir, 'aoi_temp_runtime.cfg')
-            
+
             try:
-                # 写入临时.cfg_c文件
                 with open(temp_cfg_c, "w", encoding="utf-8") as f:
                     f.write(script_content)
-                
-                # 执行反编译
                 decompile_cfgc_to_cfg(temp_cfg_c, temp_cfg)
-                
-                # 读取反编译后的内容
                 with open(temp_cfg, "r", encoding="utf-8") as f:
                     cfg_text = f.read()
-                
-                # 清理临时文件
                 if os.path.exists(temp_cfg_c):
                     os.remove(temp_cfg_c)
                 if os.path.exists(temp_cfg):
                     os.remove(temp_cfg)
-                
                 return cfg_text
             except Exception as e:
                 log.log(2, f"反编译 .cfg_c 文件失败 {script_path}: {e}")
-                # 清理临时文件（即使出错也要清理）
                 if os.path.exists(temp_cfg_c):
                     os.remove(temp_cfg_c)
                 if os.path.exists(temp_cfg):
                     os.remove(temp_cfg)
                 return ""
         else:
-            # 普通 .cfg 文件，直接返回内容
             return script_content
 
     def load_dialogue(self, file_path, data=None):
@@ -148,13 +144,15 @@ class Dialogue:
         self.engine.event.emit("dialogue_load", {"dialogue_file_path": file_path})
         self.this_dialogue_is_finished = False
         self.current_dialogue_index = 0
-        # 加载新对话时清空已执行script的记录
         self.executed_script_indices.clear()
         if data is not None:
             self.dialogue = data
         else:
             try:
-                self.dialogue = self.engine.resource_manager.load_json_file(file_path)
+                if str(file_path).endswith(".sty"):
+                    self.dialogue = sty_paser.compile_to_json(sty_paser.parse(self.engine.resource_manager.load_text_file(file_path)))
+                else:
+                    self.dialogue = self.engine.resource_manager.load_json_file(file_path)
             except Exception as e:
                 log.log(2, f"对话文件加载失败 {file_path}: {e}")
                 self.dialogue = None
@@ -169,6 +167,11 @@ class Dialogue:
         self.engine.event.emit("dialogue_option_selected", {"opt_index": opt_index})
         self.is_choice_active = False
         self.engine.dialog_choice.set_active(False)
+
+        # 【修改】索引越界保护：避免 _active_options 被重建/清空时 IndexError 打断对话流
+        if not (0 <= opt_index < len(self._active_options)):
+            log.log(2, f"选项索引越界: {opt_index}, 总数={len(self._active_options)}")
+            return
 
         opt_data = self._active_options[opt_index]
         opt_script = self._norm_empty(opt_data["script"])
@@ -198,7 +201,10 @@ class Dialogue:
         self.start_dialogue()
 
     def start_dialogue(self, not_choice=False):
-        self.engine.event.emit("dialogue_start", {"dialogue_index": self.current_dialogue_index, "not_choice": not_choice})
+        self.engine.event.emit("dialogue_start", {
+            "dialogue_index": self.current_dialogue_index,
+            "not_choice": not_choice
+        })
         self.auto_mode = not not_choice
 
         if len(self.dialogue.get("dialogs", [])) == 0:
@@ -238,6 +244,9 @@ class Dialogue:
         current_node = dialog_list[index]
 
         # 先执行script，如果进入等待则不显示文本，避免重复
+        # TODO(设计决策)：目前 script 是「显示前执行」语义。如果 wait_event 要表达
+        #   「台词已显示、后台等战斗结束」，需要拆 script_before / script_after 两个键。
+        #   这是 JSON 格式变更，需先改编辑器，此处不改默认行为。
         if execute_script and not self._run_node_script(current_node):
             return False
 
@@ -254,7 +263,10 @@ class Dialogue:
         return True
 
     def _run_node_script(self, current_node) -> bool:
-        """执行节点上的 CFG 脚本；返回 False 代表脚本进入等待，本次不显示文本"""
+        """执行节点上的 CFG 脚本；返回 False 代表脚本进入等待，本次不显示文本。
+
+        目前是「显示前执行」（before）语义。
+        """
         node_script = self._norm_empty(current_node.get("script", "None"))
         if node_script == "None" or self.current_dialogue_index in self.executed_script_indices:
             return True
@@ -263,20 +275,17 @@ class Dialogue:
             self.engine.cfg_decoder.execute(cfg_text)
         elif node_script.startswith("cmd:"):
             self.engine.cfg_decoder.execute(node_script[4:])
-        # 标记该节点的script已执行
         self.executed_script_indices.add(self.current_dialogue_index)
         # CFG执行后进入等待，直接返回，不显示文本
         return not self.engine.cfg_decoder.is_waiting
 
     def _record_history(self, current_node):
         """把本句写入回溯历史（最多50条）"""
-        # 只有在没有等待状态时才显示文本和记录历史
         if len(self.engine.scene.bgm) > 0:
             now_bgm = f"file:{self.engine.scene.bgm[-1].path}"
         else:
             now_bgm = "None"
 
-        # 历史记录最大保存50条
         if len(self.history_text) >= 50:
             self.history_text.pop(0)
 
@@ -301,7 +310,7 @@ class Dialogue:
         if voice is None:
             log.log(2, f"语音加载失败: {voice_path}")
             return
-        voice.set_volume(min(1.5, 1.0))  # pygame volume范围0‑1
+        voice.set_volume(min(1.5, 1.0))
         voice.play()
         self._current_voice_sound = voice
 
@@ -371,12 +380,16 @@ class Dialogue:
 
     def on_text_complete(self):
         """文本结束回调"""
-        self.engine.event.emit("dialogue_text_complete", {"dialogue_index": self.current_dialogue_index})
+        self.engine.event.emit("dialogue_text_complete", {
+            "dialogue_index": self.current_dialogue_index
+        })
         if self.is_choice_active:
             self.engine.dialog_choice.set_active(True)
 
     def on_next(self):
-        self.engine.event.emit("dialogue_next", {"dialogue_index": self.current_dialogue_index})
+        self.engine.event.emit("dialogue_next", {
+            "dialogue_index": self.current_dialogue_index
+        })
         self.start_dialogue()
 
     def set_affection(self, name, value):
@@ -412,8 +425,16 @@ class Dialogue:
         """获取角色好感"""
         return self.characters_affection.get(name, default)
 
+    # ------------------------------------------------------------------ #
+    # 存档 / 读档（修改：接入 cfg_decoder 状态）
+    # ------------------------------------------------------------------ #
     def get_save_data(self):
-        """导出存档数据，供存档系统调用"""
+        """导出存档数据，供存档系统调用。
+
+        【修改】新增 cfg_decoder 字段：
+        旧版只存 executed_script_indices，读档后挂起中 pending_lines 里的
+        剩余指令会丢失 → 静默丢逻辑（如 add_flag B 永远不执行）。
+        """
         return {
             "flags": list(self.flags),
             "characters_affection": self.characters_affection.copy(),
@@ -421,7 +442,9 @@ class Dialogue:
             "current_dialogue_index": self.current_dialogue_index,
             "this_dialogue_is_finished": self.this_dialogue_is_finished,
             "history_text": self.history_text.copy(),
-            "executed_script_indices": list(self.executed_script_indices)
+            "executed_script_indices": list(self.executed_script_indices),
+            # 【新增】执行器状态，必须一起存
+            "cfg_decoder": self.engine.cfg_decoder.get_save_data(),
         }
 
     def load_save_data(self, save_data):
@@ -432,15 +455,23 @@ class Dialogue:
         self.current_dialogue_index = save_data.get("current_dialogue_index", 0)
         self.this_dialogue_is_finished = save_data.get("this_dialogue_is_finished", False)
         self.history_text = save_data.get("history_text", [])
-        # 恢复已执行script的节点记录
         self.executed_script_indices = set(save_data.get("executed_script_indices", []))
         self.engine.dialog_backlog.history = self.history_text.copy()
 
+        # 【新增】恢复执行器状态。
+        # 顺序：先恢复 cfg_decoder，再 load_dialogue——load_dialogue 会 emit
+        # "dialogue_load" 事件，监听方可能需要看到恢复后的等待状态。
+        cfg_data = save_data.get("cfg_decoder")
+        if cfg_data:
+            self.engine.cfg_decoder.load_save_data(cfg_data)
+
         if self.dialogue_file_path:
             self.load_dialogue(self.dialogue_file_path)
-            # 读档后刷新UI画面状态
-            dialog_list = self.dialogue.get("dialogs", [])
-            if 0 <= self.current_dialogue_index < len(dialog_list):
-                node = dialog_list[self.current_dialogue_index]
-                self.engine.dialog_table.load_text(node.get("text", ""))
-                self.engine.dialog_table.set_speaker(node.get("speaker", ""))
+            # 【修改】如果读档后执行器仍处于挂起，不要刷新 UI 覆盖等待中的文本。
+            # 让 update_wait / notify_event 的恢复逻辑自己处理显示。
+            if not self.engine.cfg_decoder.is_waiting:
+                dialog_list = self.dialogue.get("dialogs", [])
+                if 0 <= self.current_dialogue_index < len(dialog_list):
+                    node = dialog_list[self.current_dialogue_index]
+                    self.engine.dialog_table.load_text(node.get("text", ""))
+                    self.engine.dialog_table.set_speaker(node.get("speaker", ""))

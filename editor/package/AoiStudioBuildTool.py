@@ -22,7 +22,7 @@ class AoiBuildTool:
         self.backup_py_dir = os.path.join(self.output_path, "__build_py_backup")
         self.packager = None
 
-    def _backup_project_py(self):
+    def _backup_project_py(self,compile_cfg:bool=False):
         """备份项目res全部py,cfg文件到备份目录，保留完整目录树"""
         if os.path.exists(self.backup_py_dir):
             shutil.rmtree(self.backup_py_dir)
@@ -37,9 +37,10 @@ class AoiBuildTool:
                 if f.endswith(".py"):
                     shutil.copy2(os.path.join(root, f), os.path.join(dst_sub, f))
                 elif f.endswith(".cfg"):
-                    shutil.copy2(os.path.join(root, f), os.path.join(dst_sub, f))
+                    if compile_cfg:
+                        shutil.copy2(os.path.join(root, f), os.path.join(dst_sub, f))
 
-    def _restore_project_py(self):
+    def _restore_project_py(self,compile_cfg:bool=False):
         """从备份把py源码还原回项目res，恢复打包前状态"""
         if not os.path.exists(self.backup_py_dir):
             return
@@ -51,7 +52,8 @@ class AoiBuildTool:
                 if f.endswith(".py"):
                     os.remove(os.path.join(root, f))
                 elif f.endswith(".cfg"):
-                    os.remove(os.path.join(root, f))
+                    if compile_cfg:
+                        os.remove(os.path.join(root, f))
         # 把备份py复制回原res
         for root, dirs, files in os.walk(self.backup_py_dir):
             rel = os.path.relpath(root, self.backup_py_dir)
@@ -67,11 +69,12 @@ class AoiBuildTool:
                 if f.endswith(".pyc"):
                     os.remove(os.path.join(root, f))
                 if f.endswith(".cfg_c"):
-                    os.remove(os.path.join(root, f))
+                    if os.path.exists(os.path.join(root, f)):
+                        os.remove(os.path.join(root, f))
         # 删除备份文件夹
         shutil.rmtree(self.backup_py_dir)
 
-    def _project_to_only_pyc(self):
+    def _project_to_only_pyc(self,compile_cfg:bool=False):
         """在源项目res：编译pyc，删除py,cfg，此时项目只有pyc,cfg_c"""
         pyc_compiler.compile_dir(self.src_res, self.src_res)
         cfg_compiler.compile_dir(self.src_res, self.src_res)
@@ -82,9 +85,10 @@ class AoiBuildTool:
                 if f.endswith(".py"):
                     os.remove(os.path.join(root, f))
                 elif f.endswith(".cfg"):
-                    os.remove(os.path.join(root, f))
+                    if compile_cfg:
+                        os.remove(os.path.join(root, f))
 
-    def build(self):
+    def build(self, compile_cfg:bool=False):
         out_dir = os.path.join(self.output_path, "output")
         if os.path.exists(out_dir):
             shutil.rmtree(out_dir)
@@ -104,10 +108,10 @@ class AoiBuildTool:
         shutil.copyfile(self.player_path, exe_target)
 
         # ==========打包核心流程：备份‑try‑finally恢复==========
-        self._backup_project_py()
+        self._backup_project_py(compile_cfg)
         try:
             if self.enable_pyc_obfuscate:
-                self._project_to_only_pyc()
+                self._project_to_only_pyc(compile_cfg)
             # packager读取【源项目res】，此时里面只有pyc
             self.packager = assets_bundle_package_build.ZipPackageSplitter(
                 self.src_res,
@@ -117,7 +121,7 @@ class AoiBuildTool:
 
         finally:
             # 无论正常完成、异常报错，一定还原项目源码，清理项目内pyc
-            self._restore_project_py()
+            self._restore_project_py(compile_cfg)
         # =====================================================
 
         # 产物侧：输出目录不需要松散res文件夹（packager已经打进paks）

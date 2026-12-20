@@ -65,10 +65,7 @@ def build(output_dir, editor_ui_ver, player_ver, abt_ver):
     ret = subprocess.run([
     "pyinstaller",
     "--onefile", "--noconsole", "--icon=AoiStudio.png",
-    "--exclude-module", "pyqtgraph",
     "--exclude-module", "PyQt5",
-    "--exclude-module", "engine_src",
-    "--exclude-module", "pygame",
     "--distpath", editor_out,
     "--name", "AoiStudioEditor",
     "editor/editor_main.py"

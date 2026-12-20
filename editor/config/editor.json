@@ -1,8 +1,8 @@
 {
     "version": {
         "editor_ui": "SourcePreview",
-        "player": "v1.1.3-preview",
-        "abt": "123"
+        "player": "v1.1.5-preview",
+        "abt": "2"
     },
     "platform": {
         "name": "Windows"

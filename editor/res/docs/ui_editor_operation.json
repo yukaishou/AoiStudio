@@ -1,0 +1,195 @@
+{
+    "title": "UI 编辑器使用手册",
+    "version": "1.0",
+    "blocks": [
+        {
+            "type": "paragraph",
+            "content": "UI 编辑器是 AoiStudio 的可视化界面编辑工具，用于设计和编辑游戏 GUI 界面。支持拖拽式操作、实时预览、属性配置，生成的 UI 配置文件可直接被引擎加载使用。"
+        },
+        {
+            "type": "warning",
+            "content": "1. 所有修改必须点击【应用 XX 修改】才会写入内存数据；\n2. UI 元素的位置坐标基于父容器的相对坐标；\n3. 锚点（anchor）决定 UI 元素的自适应行为；\n4. 保存后会在 res/gui/目录生成对应的 JSON 配置文件。"
+        },
+        {
+            "type": "item_entry",
+            "name": "打开 UI 编辑器",
+            "summary": "从主菜单进入 UI 编辑界面",
+            "usage": "顶部菜单栏 → 文件 → UI 编辑",
+            "details": [
+                "打开 UI 编辑器主界面",
+                "左侧为层级树视图，显示当前 UI 的所有元素",
+                "中间为画布预览区域，支持实时预览效果",
+                "右侧为属性面板，编辑选中元素的属性"
+            ],
+            "example": ""
+        },
+        {
+            "type": "item_entry",
+            "name": "新建 UI 文件",
+            "summary": "创建空白 UI 配置文件",
+            "usage": "左上角按钮【新建 UI】",
+            "details": [
+                "输入 UI 文件名（如 main_menu_ui.json）",
+                "创建基础 UI 结构：{\"ui_elements\": [], \"canvas_size\": {\"width\": 1920, \"height\": 1080}}",
+                "新建后可以开始添加 UI 元素"
+            ],
+            "example": ""
+        },
+        {
+            "type": "item_entry",
+            "name": "加载 UI 文件",
+            "summary": "从磁盘读取已存在的 UI 配置",
+            "usage": "左上角按钮【加载 UI】",
+            "details": [
+                "选择 res/gui/目录下的 JSON 文件",
+                "解析 UI 配置并在画布中渲染",
+                "层级树自动刷新显示全部元素"
+            ],
+            "example": ""
+        },
+        {
+            "type": "item_entry",
+            "name": "保存 UI 文件",
+            "summary": "将当前 UI 配置写入磁盘",
+            "usage": "左上角按钮【保存 UI】",
+            "details": [
+                "已打开的文件：直接覆盖保存",
+                "新建未保存的文件：弹出另存对话框",
+                "保存成功后可在游戏中通过配置文件名加载"
+            ],
+            "example": ""
+        },
+        {
+            "type": "item_entry",
+            "name": "添加 UI 元素",
+            "summary": "向当前 UI 添加新的界面元素",
+            "usage": "层级树上方按钮【添加元素】→ 选择元素类型",
+            "details": [
+                "支持的元素类型：Image（图片）、Text（文本）、Button（按钮）、InputField（输入框）",
+                "新元素会添加到层级树根节点",
+                "添加后自动选中该元素，可在属性面板编辑属性"
+            ],
+            "example": ""
+        },
+        {
+            "type": "item_entry",
+            "name": "删除 UI 元素",
+            "summary": "从 UI 中移除选中的元素",
+            "usage": "选中元素 → 点击【删除选中】按钮",
+            "details": [
+                "删除元素及其所有子元素",
+                "删除后层级树自动刷新",
+                "画布预览实时更新"
+            ],
+            "example": ""
+        },
+        {
+            "type": "item_entry",
+            "name": "调整元素层级",
+            "summary": "改变 UI 元素的父子关系和显示顺序",
+            "usage": "在层级树中拖拽元素",
+            "details": [
+                "向上/下拖拽：调整同层级元素的显示顺序（上面的先绘制）",
+                "拖到另一个元素上：设为其子元素",
+                "子元素的坐标相对于父元素"
+            ],
+            "example": ""
+        },
+        {
+            "type": "item_entry",
+            "name": "移动元素位置",
+            "summary": "在画布中调整元素的位置",
+            "usage": "选中元素 → 拖动画布中的元素 或 修改属性面板的 Position",
+            "details": [
+                "Position X/Y：元素相对于父容器的坐标",
+                "可以直接拖拽，也可以精确输入数值",
+                "按住 Shift 键拖拽可锁定水平或垂直移动"
+            ],
+            "example": ""
+        },
+        {
+            "type": "item_entry",
+            "name": "元素属性说明 - 通用属性",
+            "summary": "所有 UI 元素共有的基础属性",
+            "usage": "右侧属性面板【基础属性】区域",
+            "details": [
+                "Name：元素名称，用于代码中引用",
+                "Position：X/Y 坐标（相对于父容器）",
+                "Size：Width/Height 宽高",
+                "Anchor：锚点设置，决定自适应方式（0-1 之间的值）",
+                "Pivot：轴心点，旋转和缩放的中心点",
+                "Rotation：旋转角度（顺时针为正）",
+                "Color：RGBA 颜色值"
+            ],
+            "example": "Name: StartButton\nPosition: (960, 540)\nSize: (400, 100)\nAnchor: (0.5, 0.5)  // 中心锚点\nColor: (255, 255, 255, 255)"
+        },
+        {
+            "type": "item_entry",
+            "name": "元素属性说明 - Image 特有",
+            "summary": "图片元素的专属属性",
+            "usage": "右侧属性面板【Image 属性】区域",
+            "details": [
+                "Source Image：图片资源路径（相对于 res 目录）",
+                "Image Type：Simple（普通）、Sliced（九宫格）、Tiled（平铺）",
+                "Fill Amount：填充量（0-1，用于进度条）",
+                "Use Sprite Mesh：是否使用网格（仅简单类型）"
+            ],
+            "example": "Source Image: gui/button_bg.png\nImage Type: Sliced\nFill Amount: 1.0"
+        },
+        {
+            "type": "item_entry",
+            "name": "元素属性说明 - Text 特有",
+            "summary": "文本元素的专属属性",
+            "usage": "右侧属性面板【Text 属性】区域",
+            "details": [
+                "Text Content：显示的文本内容",
+                "Font Size：字体大小",
+                "Font Style：Regular（常规）、Bold（粗体）、Italic（斜体）",
+                "Alignment：文本对齐方式（Left/Center/Right）",
+                "Line Spacing：行间距",
+                "Support Rich Text：是否支持富文本标签"
+            ],
+            "example": "Text Content: 开始游戏\nFont Size: 36\nFont Style: Bold\nAlignment: Center"
+        },
+        {
+            "type": "item_entry",
+            "name": "元素属性说明 - Button 特有",
+            "summary": "按钮元素的专属属性",
+            "usage": "右侧属性面板【Button 属性】区域",
+            "details": [
+                "Interactable：是否可交互（勾选后可点击）",
+                "Transition：过渡效果类型（Color Tint/Sprite Swap/Animation）",
+                "Normal Color：正常状态颜色",
+                "Hover Color：鼠标悬停颜色",
+                "Pressed Color：按下状态颜色",
+                "Disabled Color：禁用状态颜色",
+                "Click Event：点击事件（可绑定 CFG 脚本或函数）"
+            ],
+            "example": "Interactable: true\nTransition: Color Tint\nNormal Color: (255, 255, 255, 255)\nHover Color: (200, 200, 200, 255)\nClick Event: run file:start_game.cfg"
+        },
+        {
+            "type": "item_entry",
+            "name": "预览模式",
+            "summary": "在编辑器中实时预览 UI 效果",
+            "usage": "右上角【预览】复选框",
+            "details": [
+                "勾选后进入预览模式，画布变为只读",
+                "可以测试按钮点击等交互效果",
+                "再次勾选退出预览模式"
+            ],
+            "example": ""
+        },
+        {
+            "type": "warning",
+            "content": "常见问题\n1. 元素不显示：检查 Color 的 Alpha 是否为 0；检查 Size 是否为 0。\n2. 按钮点击没反应：确保 Interactable 已勾选；检查 Click Event 格式是否正确。\n3. 文字显示方框：字体文件缺失或不支持该字符；尝试更换字体。\n4. 图片不显示：路径错误；图片格式不支持（推荐 PNG）。\n5. 子元素位置不对：坐标是相对于父元素的；检查父元素的 Pivot 设置。"
+        },
+        {
+            "type": "code_block",
+            "content": "//标准 UI 编辑工作流\n1. 菜单栏打开 UI 编辑器\n2. 新建 UI 文件，命名为 xxx_ui.json\n3. 设置画布尺寸（通常与游戏分辨率一致）\n4. 添加背景图片作为根元素\n5. 添加按钮、文本等交互元素\n6. 调整每个元素的位置、大小、颜色等属性\n7. 配置按钮的点击事件\n8. 保存 UI 文件\n9. 在游戏中通过配置文件名加载"
+        },
+        {
+            "type": "code_block",
+            "content": "//UI 配置文件示例（main_menu_ui.json）\n{\n  \"canvas_size\": {\n    \"width\": 1920,\n    \"height\": 1080\n  },\n  \"ui_elements\": [\n    {\n      \"name\": \"Background\",\n      \"type\": \"Image\",\n      \"position\": {\"x\": 960, \"y\": 540},\n      \"size\": {\"width\": 1920, \"height\": 1080},\n      \"anchor\": {\"x\": 0.5, \"y\": 0.5},\n      \"source_image\": \"gui/main_menu_bg.png\",\n      \"color\": {\"r\": 255, \"g\": 255, \"b\": 255, \"a\": 255}\n    },\n    {\n      \"name\": \"StartButton\",\n      \"type\": \"Button\",\n      \"position\": {\"x\": 960, \"y\": 400},\n      \"size\": {\"width\": 400, \"height\": 100},\n      \"anchor\": {\"x\": 0.5, \"y\": 0.5},\n      \"interactable\": true,\n      \"transition\": \"ColorTint\",\n      \"normal_color\": {\"r\": 255, \"g\": 255, \"b\": 255, \"a\": 255},\n      \"hover_color\": {\"r\": 200, \"g\": 200, \"b\": 200, \"a\": 255},\n      \"click_event\": \"run file:start_game.cfg\",\n      \"children\": [\n        {\n          \"name\": \"ButtonText\",\n          \"type\": \"Text\",\n          \"position\": {\"x\": 0, \"y\": 0},\n          \"size\": {\"width\": 400, \"height\": 100},\n          \"anchor\": {\"x\": 0.5, \"y\": 0.5},\n          \"text_content\": \"开始游戏\",\n          \"font_size\": 36,\n          \"font_style\": \"Bold\",\n          \"alignment\": \"Center\",\n          \"color\": {\"r\": 0, \"g\": 0, \"b\": 0, \"a\": 255}\n        }\n      ]\n    }\n  ]\n}"
+        }
+    ]
+}

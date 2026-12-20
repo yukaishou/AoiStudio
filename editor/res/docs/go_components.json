@@ -1,0 +1,144 @@
+{
+    "title": "GO/Components 开发指南",
+    "version": "1.0",
+    "blocks": [
+        {
+            "type": "paragraph",
+            "content": "AoiStudio 采用 GameObject-Component（GO/Component）架构，这是现代游戏引擎的主流设计模式。理解这个架构对于扩展引擎功能和开发复杂游戏逻辑至关重要。本指南从基础概念到实际应用，帮助你掌握 GO/Component 系统。"
+        },
+        {
+            "type": "paragraph",
+            "content": "**什么是 GameObject（游戏对象）？**\n\nGameObject 是游戏中的一个实体，它本身不包含具体功能，只是一个容器或载体。可以把它想象成一个空的积木块，你可以往上面添加各种功能模块（Component）。"
+        },
+        {
+            "type": "item_entry",
+            "name": "GameObject 的特点",
+            "summary": "理解游戏对象的核心特性",
+            "usage": "在 CFG 脚本中使用 add game_object 创建",
+            "details": [
+                "GameObject 是一个空的容器，本身没有行为",
+                "每个 GameObject 有唯一的名称或 ID",
+                "GameObject 可以有父子层级关系",
+                "GameObject 的位置、旋转、缩放是 Transform 组件的属性",
+                "通过组合不同的 Component，GameObject 获得具体功能"
+            ],
+            "example": "add game_object player 0 0 0 1 1  // 创建一个名为 player 的游戏对象"
+        },
+        {
+            "type": "paragraph",
+            "content": "**什么是 Component（组件）？**\n\nComponent 是实际的功能模块，它赋予 GameObject 具体的行为或属性。一个 GameObject 可以挂载多个 Component，每个 Component 负责一个特定领域的功能。"
+        },
+        {
+            "type": "item_entry",
+            "name": "Component 的特点",
+            "summary": "理解组件的核心特性",
+            "usage": "在 CFG 脚本中使用 add component 添加",
+            "details": [
+                "Component 不能独立存在，必须依附于 GameObject",
+                "每个 Component 专注于一个功能领域（如渲染、物理、音频）",
+                "Component 之间松耦合，便于复用和维护",
+                "可以通过代码动态添加或移除 Component",
+                "Component 可以访问同一个 GameObject 上的其他 Component"
+            ],
+            "example": "add component player SpriteRenderer {\"image_path\": \"res/characters/player.png\"}"
+        },
+        {
+            "type": "warning",
+            "content": "重要概念\n1. **组合优于继承**：不要试图创建一个\"超级 GameObject\"包含所有功能，而是应该用多个简单的 GameObject 组合。\n2. **单一职责原则**：每个 Component 只负责一个功能，不要把渲染、物理、音频都写在一个 Component 里。\n3. **Component 依赖**：某些 Component 可能依赖其他 Component（如 ParticleSystem 依赖 Transform），添加时要注意顺序。"
+        },
+        {
+            "type": "item_entry",
+            "name": "内置 Component 类型",
+            "summary": "AoiStudio 提供的标准组件",
+            "usage": "通过 add component 命令使用",
+            "details": [
+                "Transform：位置、旋转、缩放（所有 GameObject 默认拥有）",
+                "SpriteRenderer：2D 精灵渲染，显示图片",
+                "AudioSource：音频播放，支持 BGM 和音效",
+                "Animator：动画控制器，管理动画状态",
+                "Collider2D：2D 碰撞体，用于物理检测",
+                "ParticleSystem：粒子系统，用于特效"
+            ],
+            "example": ""
+        },
+        {
+            "type": "item_entry",
+            "name": "在 CFG 中使用 GO/Component",
+            "summary": "演出脚本中创建和操作游戏对象",
+            "usage": "使用 add game_object 和 add component 命令",
+            "details": [
+                "第一步：创建 GameObject，指定名称和初始 Transform",
+                "第二步：添加需要的 Component，传入配置参数",
+                "第三步：通过 Component 提供的方法操作对象",
+                "可以通过索引或名称引用已创建的 GameObject"
+            ],
+            "example": "// 创建一个带渲染的角色对象\nadd game_object enemy 500 300 0 1 1\nadd component enemy SpriteRenderer {\"image_path\": \"res/enemies/boss.png\"}\nadd component enemy Animator {\"animation_list\": [\"idle\", \"attack\"]}"
+        },
+        {
+            "type": "item_entry",
+            "name": "编写自定义 Component",
+            "summary": "扩展引擎功能的高级用法",
+            "usage": "创建 Python 文件，类名必须是 ScriptBase",
+            "details": [
+                "在项目的 res/scripts 目录创建 Python 文件（如 my_component.py）",
+                "导入 engine_src.engine.g_o.script_base.ScriptBase",
+                "**类名必须是 ScriptBase**（固定名称，不要修改）",
+                "重写需要的方法（update、render、on_enable 等）",
+                "在 CFG 中使用 add component 加载，文件名即为组件名"
+            ],
+            "example": "# 示例：自定义一个旋转组件\n# 文件名：res/scripts/rotator.py\n\nfrom engine_src.engine.g_o.script_base import ScriptBase\n\nclass ScriptBase(ScriptBase):  # ← 类名必须是 ScriptBase\n    def __init__(self, game_object, props, engine):\n        super().__init__(game_object, props, engine)\n        self.rotation_speed = props.get(\"speed\", 90)  # 默认 90 度/秒\n    \n    def update(self, dt):\n        # 每帧旋转\n        self.game_object.transform.rotation += self.rotation_speed * dt\n    \n    def on_enable(self):\n        print(f\"{self.game_object.name} 开始旋转\")\n    \n    def on_disable(self):\n        print(f\"{self.game_object.name} 停止旋转\")\n\n# CFG 中使用：\n# add component player rotator {\"speed\": 45}"
+        },
+        {
+            "type": "warning",
+            "content": "⚠️ 重要命名规则\n\n1. **类名必须是 ScriptBase** - 这是固定名称，不能修改\n   ❌ 错误：class MyComponent(ScriptBase)\n   ✅ 正确：class ScriptBase(ScriptBase)\n\n2. **文件名必须与组件名一致** - 使用小写字母和下划线\n   ❌ 错误：组件叫 rotator，文件叫 my_rotator.py\n   ✅ 正确：组件叫 rotator，文件就是 rotator.py\n\n3. **必须继承 ScriptBase 类** - 确保有正确的生命周期方法\n\n4. **可以重写的生命周期方法**：\n   - __init__(self, game_object, props, engine) - 初始化\n   - update(self, dt) - 每帧更新逻辑\n   - render(self, surface) - 自定义渲染（一般不用重写）\n   - on_enable(self) - 组件启用时\n   - on_disable(self) - 组件禁用时\n   - on_destroy(self) - 组件销毁时"
+        },
+        {
+            "type": "code_block",
+            "content": "# 完整示例：旋转组件\n# 文件名：res/scripts/rotator.py\n\"\"\"\n旋转组件 - 让 GameObject 每帧自动旋转\n使用方法：add component <对象名> rotator {\"speed\": 90}\n参数：speed - 旋转速度（度/秒），默认 90\n\"\"\"\n\nfrom engine_src.engine.g_o.script_base import ScriptBase\n\nclass ScriptBase(ScriptBase):\n    def __init__(self, game_object, props, engine):\n        super().__init__(game_object, props, engine)\n        # 从配置中读取旋转速度，默认 90 度/秒\n        self.rotation_speed = props.get(\"speed\", 90)\n    \n    def update(self, dt):\n        \"\"\"每帧调用，dt 是时间间隔（秒）\"\"\"\n        # 让 GameObject 绕 Z 轴旋转\n        self.game_object.transform.rotation += self.rotation_speed * dt\n    \n    def on_enable(self):\n        \"\"\"组件启用时调用\"\"\"\n        print(f\"[Rotator] {self.game_object.name} 开始旋转\")\n    \n    def on_disable(self):\n        \"\"\"组件禁用时调用\"\"\"\n        print(f\"[Rotator] {self.game_object.name} 停止旋转\")\n    \n    def on_destroy(self):\n        \"\"\"组件销毁时调用\"\"\"\n        print(f\"[Rotator] {self.game_object.name} 已销毁\")\n\n# 在 CFG 脚本中使用：\n// 创建一个 GameObject 并添加旋转组件\nadd game_object spinner 400 300 0 1 1\nadd component spinner rotator {\"speed\": 180}\n\n// 或者给已有对象添加\nadd component player rotator {\"speed\": 45}"
+        },
+        {
+            "type": "item_entry",
+            "name": "Component 之间的通信",
+            "summary": "组件如何互相调用和协作",
+            "usage": "通过 GetComponent 或直接引用",
+            "details": [
+                "同一 GameObject 上的 Component 可以直接访问",
+                "使用 self.game_object.get_component(组件名) 获取其他组件",
+                "不同 GameObject 的 Component 可以通过事件系统通信",
+                "避免循环依赖（A 依赖 B，B 又依赖 A）"
+            ],
+            "example": "# 在自定义组件中获取同对象的 Renderer 组件\nrenderer = self.game_object.get_component(\"SpriteRenderer\")\nif renderer:\n    renderer.set_color(255, 0, 0, 255)  // 设置为红色"
+        },
+        {
+            "type": "item_entry",
+            "name": "GameObject 的生命周期",
+            "summary": "游戏对象的创建、更新、销毁流程",
+            "usage": "理解引擎何时调用各个生命周期方法",
+            "details": [
+                "创建：add game_object → 构造函数__init__()",
+                "激活：OnEnable() - 当对象被激活时调用",
+                "更新：Update(delta_time) - 每帧调用",
+                "固定更新：FixedUpdate(delta_time) - 物理更新使用",
+                "禁用：OnDisable() - 当对象被禁用时调用",
+                "销毁：OnDestroy() - 当对象被销毁时调用"
+            ],
+            "example": ""
+        },
+        {
+            "type": "warning",
+            "content": "常见错误与解决方案\n\n1. **问题：Component 不执行 Update**\n   原因：Component 没有正确注册或 GameObject 未被激活\n   解决：检查@component_decorator()是否正确；确认 GameObject 已添加到场景\n\n2. **问题：获取不到其他 Component**\n   原因：Component 名称拼写错误或尚未添加\n   解决：使用准确的组件类名；确保在 Start()之后获取\n\n3. **问题：性能下降严重**\n   原因：创建了过多 GameObject 或 Component\n   解决：使用对象池技术；合并静态对象；减少不必要的 Update\n\n4. **问题：Component 之间循环依赖**\n   原因：A 组件在构造函数中获取 B 组件，B 组件又获取 A 组件\n   解决：延迟获取（在 Start 中而不是__init__中）；使用事件系统解耦"
+        },
+        {
+            "type": "code_block",
+            "content": "//CFG 脚本完整示例：创建战斗场景\n//1. 创建玩家角色\nadd game_object player 100 200 0 1 1\nadd component player SpriteRenderer {\"image_path\": \"res/characters/hero.png\"}\nadd component player Animator {\"animations\": [\"idle\", \"run\", \"attack\"]}\nadd component player PlayerController {\"speed\": 5.0, \"jump_force\": 10.0}\n\n//2. 创建敌人\nadd game_object enemy1 500 200 0 1 1\nadd component enemy1 SpriteRenderer {\"image_path\": \"res/enemies/slime.png\"}\nadd component enemy1 EnemyAI {\"patrol_range\": 100, \"aggro_distance\": 150}\nadd component enemy1 HealthBar {\"max_hp\": 100, \"current_hp\": 100}\n\n//3. 创建环境物体\nadd game_object tree1 300 150 0 2 2\nadd component tree1 SpriteRenderer {\"image_path\": \"res/props/tree.png\"}\nadd component tree1 BoxCollider2D {\"size\": [100, 200], \"is_trigger\": false}\n\n//4. 创建粒子特效\nadd game_object fire_effect 400 100 0 1 1\nadd component fire_effect ParticleSystem {\n  \"texture\": \"res/effects/fire.png\",\n  \"emit_rate\": 50,\n  \"lifetime\": 2.0,\n  \"start_speed\": 3.0,\n  \"gravity\": -9.8\n}"
+        },
+        {
+            "type": "code_block",
+            "content": "//Python 自定义组件完整示例：对话触发器\n# 文件名：plugins/dialogue_trigger.py\n\nfrom engine.g_o.component_base import ComponentBase\nfrom engine.plugin.plugin_api import component_decorator\nfrom engine.core.event.event_bus import EventBus\n\n@component_decorator()\nclass DialogueTrigger(ComponentBase):\n    \"\"\"\n    当玩家进入触发范围时自动播放对话\n    使用方法：\n    add game_object trigger_obj 500 300 0 1 1\n    add component trigger_obj DialogueTrigger {\n      \"dialogue_id\": \"village_elder_greeting\",\n      \"trigger_radius\": 80.0,\n      \"once_only\": true\n    }\n    \"\"\"\n    \n    def __init__(self, game_object, config):\n        super().__init__(game_object, config)\n        self.dialogue_id = config.get(\"dialogue_id\", \"\")\n        self.trigger_radius = config.get(\"trigger_radius\", 50.0)\n        self.once_only = config.get(\"once_only\", False)\n        self.has_triggered = False\n        self.player = None\n    \n    def start(self):\n        \"\"\"在第一次 Update 之前调用\"\"\"\n        # 获取玩家引用（假设玩家名为\"player\"）\n        self.player = self.scene_manager.get_game_object_by_name(\"player\")\n    \n    def update(self, delta_time):\n        \"\"\"每帧调用\"\"\"\n        if self.once_only and self.has_triggered:\n            return\n        \n        if not self.player:\n            return\n        \n        # 计算与玩家的距离\n        dx = self.player.x - self.game_object.x\n        dy = self.player.y - self.game_object.y\n        distance = (dx*dx + dy*dy) ** 0.5\n        \n        # 如果玩家在触发范围内\n        if distance <= self.trigger_radius:\n            self.has_triggered = True\n            # 触发对话事件\n            event_data = {\n                \"dialogue_id\": self.dialogue_id,\n                \"speaker\": \"NPC\",\n                \"priority\": 1\n            }\n            EventBus.send_event(\"start_dialogue\", event_data)"
+        },
+        {
+            "type": "paragraph",
+            "content": "**进阶学习建议：**\n\n1. 阅读 Unity 或 Godot 的官方文档，了解成熟的 GO/Component 实现\n2. 研究《游戏编程模式》（Game Programming Patterns）中的组件模式章节\n3. 尝试为 AoiStudio 贡献自定义 Component，提交到官方插件库\n4. 参与社区讨论，分享你的组件设计经验"
+        }
+    ]
+}

@@ -121,11 +121,14 @@ class PageNewProject(QWidget):
         self.edt_plugin_name = QLineEdit()
         self.edt_version = QLineEdit("1.0.0")
         self.edt_desc = QLineEdit("AoiStudio 插件")
+        self.edt_min_engine = QLineEdit()
+        self.edt_min_engine.setPlaceholderText("留空表示不限；例：1.1.0 或 >=1.1.0")
 
         form_layout.addRow("保存父目录", self._wrap_hbox(self.edt_save_dir, self._make_browse_btn(self.on_browse_save_dir)))
         form_layout.addRow("插件名称", self.edt_plugin_name)
         form_layout.addRow("版本号", self.edt_version)
         form_layout.addRow("描述", self.edt_desc)
+        form_layout.addRow("最低引擎版本", self.edt_min_engine)
 
         scroll.setWidget(inner)
         layout.addWidget(scroll)
@@ -159,7 +162,8 @@ class PageNewProject(QWidget):
             "parent_dir": self.edt_save_dir.text().strip(),
             "plugin_name": self.edt_plugin_name.text().strip(),
             "version": self.edt_version.text().strip(),
-            "description": self.edt_desc.text().strip()
+            "description": self.edt_desc.text().strip(),
+            "min_engine_version": self.edt_min_engine.text().strip(),
         }
         self.sig_create.emit(cfg)
 
@@ -383,6 +387,8 @@ class AoiStudioPluginHub(QMainWindow):
                 "description": cfg["description"],
                 "rely_ons": []
             }
+            if cfg.get("min_engine_version"):
+                plugin_info["require_engine_version"] = cfg["min_engine_version"]
             info_path = os.path.join(base_path, "plugin_info.json")
             with open(info_path, "w", encoding="utf-8") as f:
                 json.dump(plugin_info, f, indent=4, ensure_ascii=False)

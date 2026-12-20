@@ -3,9 +3,11 @@ CFG 脚本编译器 - 将 .cfg 转换为结构化的 .cfg_c 格式
 """
 
 import os
+import random
 import sys
 import re
 import base64
+import time
 
 # 全局变量：是否启用base64编码（默认启用）
 ENABLE_BASE64 = True
@@ -98,7 +100,7 @@ def compile_cfg_to_cfgc(input_path, output_path):
 
 def compile_dir(input_dir, output_dir):
     """将目录下的所有 .cfg 文件编译为 .cfg_c 格式，保留子目录结构"""
-    print(f"[Compiler] Processing directory: {input_dir}")
+    print(f"====  CFG Compiler Processing directory: {input_dir}  ====")
 
     if not os.path.exists(input_dir):
         print(f"[Compiler] Error: Input directory does not exist.")
@@ -111,14 +113,16 @@ def compile_dir(input_dir, output_dir):
         rel_root = os.path.relpath(root, input_dir)
         out_sub_dir = os.path.join(output_dir, rel_root)
         os.makedirs(out_sub_dir, exist_ok=True)
-
+        num = 1
         for file in files:
             if file.endswith(".cfg"):
                 input_path = os.path.join(root, file)
                 base_name = os.path.splitext(file)[0]
                 output_path = os.path.join(out_sub_dir, base_name + ".cfg_c")
-                print(f"[Compiler] Compile: {input_path} -> {output_path}")
+                print(f"Compiling[{num}/{len(files)}]: {input_path} -> {output_path}")
+                #time.sleep(random.randint(8, 14))
                 compile_cfg_to_cfgc(input_path, output_path)
+                num += 1
 
 if __name__ == "__main__":
     # 解析命令行参数：--nobase64 参数禁用base64编码

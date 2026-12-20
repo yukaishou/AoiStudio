@@ -40,6 +40,9 @@ class Scene:
         self.characters.append(character)
         return character
 
+    def add_character_from_config(self,name,position):
+        pass
+
     def switch_background(self, background_path, way, speed):
         self.engine.event.emit("scene_background_switch", {"background_path": background_path, "way": way, "speed": speed})
         #先创建一个当前也就是0号背景,然后让那个复制的淡出，然后把0号背景换成新的背景就照了

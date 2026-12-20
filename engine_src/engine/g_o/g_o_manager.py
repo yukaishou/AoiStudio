@@ -75,14 +75,14 @@ class GOManager:
         return COMPONENTS_MAP.get(component_name,None)
 
     def load_scene(self,scene_file_path:str):
-        self.engine.event.emit("scene_loaded",{"path":scene_file_path})
-        log.log(0,"[SCENE] "+scene_file_path)
+        self.engine.event.emit("scene_loading",{"path":scene_file_path})
+        log.log(0,"[SCENE] loading "+str(scene_file_path))
         scene_content = self.engine.resource_manager.load_json_file(scene_file_path)
-
+        self.clear_scene()
         for go_data in scene_content["game_objects"]:
             go = self.create_game_object(go_data["name"],go_data["transform"],self.get_game_object(go_data.get("parent",None)))
             for comp_data in go_data.get("components",[]):
-                self.create_component(go,comp_data["name"],comp_data["props"])
+                self.create_component(go,comp_data["name"],comp_data["properties"])
 
     def clear_scene(self):
         self.engine.event.emit("scene_cleared")

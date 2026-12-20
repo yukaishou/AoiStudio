@@ -1,8 +1,68 @@
 import os
+import re
 import zipfile
 import json
 from engine_src.engine.plugin.plugin_api import PluginAPI
 from engine_src.engine.core import log
+
+
+def parse_version(s):
+    """把 "1.2.3" / "v1.2" / "1.2.3-dev" 解析成整数元组；解析不出返回 None（如 "source"）。"""
+    if not s:
+        return None
+    m = re.match(r"\s*v?(\d+(?:\.\d+){0,3})", str(s))
+    if not m:
+        return None
+    return tuple(int(x) for x in m.group(1).split("."))
+
+
+def version_satisfies(current, requirement):
+    """判断引擎版本 current(元组) 是否满足插件要求 requirement(字符串)。
+
+    支持前缀 '>=' '>' '==' '^' '~' 与裸版本（视为最小版本）。requirement 无法解析返回 None（无法判定）。
+    """
+    if requirement is None:
+        return True
+    req = str(requirement).strip()
+    m = re.match(r"\s*(>=|>|==|\^|~|<=|<)?\s*v?(\d+(?:\.\d+){0,3})", req)
+    if not m:
+        return None
+    op = m.group(1) or ">="
+    req_tuple = tuple(int(x) for x in m.group(2).split("."))
+    if current is None:
+        return None  # 引擎版本未知，无法判定，交由调用方决定策略
+    # 对齐长度比较
+    n = max(len(current), len(req_tuple))
+    a = current + (0,) * (n - len(current))
+    b = req_tuple + (0,) * (n - len(req_tuple))
+    if op == ">=":
+        return a >= b
+    if op == ">":
+        return a > b
+    if op == "==":
+        return a == b
+    if op == "<=":
+        return a <= b
+    if op == "<":
+        return a < b
+    if op in ("^", "~"):  # 主版本/次版本兼容：不低于要求且不越过下一个大版本
+        return a >= b and a[0] == b[0]
+    return a >= b
+
+
+def get_engine_version(engine):
+    """取当前引擎版本：优先 engine 属性，其次项目 config/game.json 的 engine_version。"""
+    v = getattr(engine, "engine_version", None)
+    if v:
+        return v
+    try:
+        cfg = os.path.join("config", "game.json")
+        if os.path.isfile(cfg):
+            with open(cfg, "r", encoding="utf-8") as f:
+                return json.load(f).get("engine_version")
+    except Exception:
+        pass
+    return None
 
 
 class PluginManager:
@@ -40,11 +100,22 @@ class PluginManager:
                 information = json.loads(plugin_info_raw)
                 plugin_name = information["name"]
 
-                # 预留：最低引擎版本校验
+                # 引擎版本兼容校验
                 require_version = information.get("require_engine_version", None)
                 if require_version is not None:
-                    # 可在这里做版本对比逻辑
-                    pass
+                    cur_ver_str = get_engine_version(self.engine)
+                    cur_tuple = parse_version(cur_ver_str)
+                    ok = version_satisfies(cur_tuple, require_version)
+                    if ok is False:
+                        log.log(2, f"[PLUGIN] 插件{plugin_name} 要求引擎版本 {require_version}，"
+                                   f"当前 {cur_ver_str or '未知'}，不兼容，已跳过加载")
+                        self.engine.event.emit("plugin_incompatible",
+                                              {"name": plugin_name, "require": require_version,
+                                               "current": cur_ver_str})
+                        return
+                    elif ok is None:
+                        log.log(1, f"[PLUGIN] 插件{plugin_name} 声明需要引擎版本 {require_version}，"
+                                   f"当前引擎版本不可解析({cur_ver_str or '未知'})，宽松放行")
 
                 target_extract = os.path.join(runtime_root, plugin_name)
                 self._safe_extract_zip(zf, target_extract)

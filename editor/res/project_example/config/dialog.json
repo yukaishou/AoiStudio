@@ -1,5 +1,5 @@
 {
-  "startFrom": "None",
+  "startFrom": "file:dialogue_start.json",
   "startBG": "None",
   "startBGM": "None"
 }

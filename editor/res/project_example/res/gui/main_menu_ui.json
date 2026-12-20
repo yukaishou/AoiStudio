@@ -76,18 +76,6 @@
       "events": {
         "on_click": "on_quit_game"
       }
-    },
-    {
-      "type": "UIRect",
-      "id": "test",
-      "properties": {
-        "x": 400,
-        "y": 620,
-        "width": 200,
-        "height": 100,
-        "color": [75,75,75],
-        "border_radius": 15
-      }
     }
   ]
 }

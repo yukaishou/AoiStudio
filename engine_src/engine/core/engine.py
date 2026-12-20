@@ -27,6 +27,20 @@ from engine_src.engine.core import preview_runtime
 from engine_src.engine.core.screen_transition import ScreenTransition
 from engine_src.engine.utils import image_tool
 
+class GlobalValue:
+    def __init__(self,properties):
+        self.properties = properties
+
+    def get(self,name,default=None):
+        return self.properties.get(name,default)
+
+    def set(self,name,value):
+        self.properties[name] = value
+
+    def delete(self,name):
+        if name in self.properties:
+            del self.properties[name]
+
 
 class Engine:
     def __init__(self, game_title, game_size, headless: bool = False):
@@ -43,12 +57,21 @@ class Engine:
         if not headless:
             pygame.display.set_caption(game_title)
             pygame.display.set_icon(pygame.image.load("icons/AppIcon.png"))
+        # 初始化全局变量类，方便外部调用且可一定程度上解耦
+        self.global_value = GlobalValue({})
 
         # 使用with上下文防止文件句柄泄露
         with open("config/dialog_index.json", "r", encoding="utf-8") as f:
             self.id_index_map = json.load(f)
+            self.global_value.properties["id_index_map"] = self.id_index_map
         with open("config/main_menu.json", "r", encoding="utf-8") as f:
             self.main_menu_config = json.load(f)
+            self.global_value.properties["main_menu_config"] = self.main_menu_config
+        with open("config/characters.json", "r", encoding="utf-8") as f:
+            self.characters_config = json.load(f)
+            self.global_value.properties["characters_config"] = self.characters_config
+
+        self.global_value.set("dialogue_table_visible",True)
 
         self.center = [game_size[0] // 2, game_size[1] // 2]
         self.screen_size = self._detect_screen_size()           # ★ 替换 list_modes()[0]
@@ -239,14 +262,15 @@ class Engine:
                         "button": event.button,
                     })
                     if self.in_dialog_game and not self.is_looking_backtext and not self.save_game_ui_active:
-                        self.dialog_choice.handle_click()
-                        if self.dialog_table.rect.collidepoint(pos):
-                            has_next = self.dialog_table.handle_click()
-                            if has_next:
-                                self.dialog.on_text_complete()
-                                self.dialog.on_next()
-                            else:
-                                self.dialog.on_text_complete()
+                        if self.global_value.get("dialogue_table_visible", True):
+                            self.dialog_choice.handle_click()
+                            if self.dialog_table.rect.collidepoint(pos):
+                                has_next = self.dialog_table.handle_click()
+                                if has_next:
+                                    self.dialog.on_text_complete()
+                                    self.dialog.on_next()
+                                else:
+                                    self.dialog.on_text_complete()
 
                 if event.type == pygame.KEYDOWN:
                     if event.key == pygame.K_F11:
@@ -258,6 +282,8 @@ class Engine:
                     if event.key == pygame.K_b and self.in_dialog_game:
                         self.is_looking_backtext = not self.is_looking_backtext
                         self.dialog_backlog.active = self.is_looking_backtext
+                    if event.key == pygame.K_F1 and self.in_dialog_game and not self.preview.active:
+                        self.global_value.set("dialogue_table_visible", not self.global_value.get("dialogue_table_visible",True))
 
                 if self.is_looking_backtext:
                     self.dialog_backlog.handle_event(event)
@@ -294,12 +320,14 @@ class Engine:
             self.cfg_decoder.update_wait(pygame.time.get_ticks())
 
             if not self.is_looking_backtext:
-                self.dialog_table.update(delta_time)
+                if self.global_value.get("dialogue_table_visible",True):
+                    self.dialog_table.update(delta_time)
                 self.dialog_choice.update()
             self.ugc_ui_manager.update(delta_time)
 
             if self.in_dialog_game:
-                self.dialog_table.render()
+                if self.global_value.get("dialogue_table_visible",True):
+                    self.dialog_table.render()
                 self.dialog_choice.render()
                 self.ugc_ui_manager.draw(self.screen)
                 self.dialog_backlog.draw(self.screen)

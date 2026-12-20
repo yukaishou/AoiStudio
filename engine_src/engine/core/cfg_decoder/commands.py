@@ -112,6 +112,7 @@ class CommandExecutor:
             "transition": self.cmd_transition,  # 屏幕转场
             "show_cg": self.cmd_show_cg,  # 显示CG图片
             "hide_cg": self.cmd_hide_cg,  # 隐藏CG图片
+            "load": self.cmd_load
         }
     
     def map_chinese_command(self, cmd: str) -> str:
@@ -236,7 +237,6 @@ class CommandExecutor:
                     line_number=line_number
                 )
                 return
-            
             real_path = path_token[5:] if path_token.startswith("file:") else path_token
             if self.engine and hasattr(self.engine, "scene"):
                 self.engine.scene.add_character(real_path, [x, y])
@@ -838,3 +838,7 @@ class CommandExecutor:
                 "ugc_ui_manager 未就绪",
                 line_number=line_number
             )
+
+    def cmd_load(self, args: List[str], line_number: int = 0):
+        if args[0] == "scene":
+            self.engine.g_o_manager.load_scene(args[1][5:])
